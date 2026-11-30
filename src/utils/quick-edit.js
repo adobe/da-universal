@@ -28,6 +28,18 @@ const QUICK_EDIT_IMPORT_MAP = {
 
 const QUICK_EDIT_INIT = 'https://da.live/nx/public/plugins/quick-edit/quick-edit-init.js';
 
+export const QUICK_EDIT_COMPAT_COOKIE = 'da-quick-edit-compat';
+
+// Appended to a site's scripts.js that does not export the functions the initializer
+// needs. It runs in the script's own scope, so private functions are reachable there.
+const QUICK_EDIT_COMPAT_BOOTSTRAP = `;import('${QUICK_EDIT_INIT}')
+  .then(({ registerCompatibility }) => registerCompatibility({
+    decorateMain: typeof decorateMain === 'function' ? decorateMain : undefined,
+    loadBlocks: typeof loadBlocks === 'function' ? loadBlocks : undefined,
+    loadPage: typeof loadPage === 'function' ? loadPage : undefined,
+  }));
+`;
+
 /** @param {object} map */
 function quickEditSatisfied(map) {
   const imports = map?.imports;
@@ -143,6 +155,51 @@ export function prepareQuickEditDocument(html, nonce) {
   const tree = fromHtml(html);
   applyQuickEditToDocument(tree, nonce);
   return { html: toHtml(tree, { allowDangerousHtml: true }) };
+}
+
+/**
+ * Read the scripts.js pathname the initializer asked to make compatible.
+ * @param {string | null} cookieHeader The raw Cookie header
+ * @returns {string | undefined}
+ */
+export function getQuickEditCompatPath(cookieHeader) {
+  if (!cookieHeader) return undefined;
+  const match = cookieHeader.match(new RegExp(`(?:^|;\\s*)${QUICK_EDIT_COMPAT_COOKIE}=([^;]+)`));
+  if (!match) return undefined;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Append the compatibility bootstrap to a scripts.js source, unless it already
+ * references quick-edit-init.js.
+ * @param {string} code The scripts.js source
+ * @returns {string}
+ */
+export function transformScriptForQuickEditCompat(code) {
+  if (code.includes('quick-edit-init.js')) return code;
+  return `${code}\n${QUICK_EDIT_COMPAT_BOOTSTRAP}`;
+}
+
+/**
+ * Apply the compatibility bootstrap to a proxied scripts.js response.
+ * @param {Response} response The upstream scripts.js response
+ * @returns {Promise<Response>}
+ */
+export async function applyQuickEditCompatToScript(response) {
+  const code = transformScriptForQuickEditCompat(await response.text());
+  const headers = new Headers(response.headers);
+  // The body length changed and it is no longer encoded as the origin declared.
+  headers.delete('Content-Length');
+  headers.delete('Content-Encoding');
+  return new Response(code, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 /**

@@ -248,4 +248,19 @@ describe('quick-edit head injection', () => {
       assert.ok(select('head script[src$="/quick-edit-init.js"]', fromHtml(html)));
     });
   });
+
+  describe('getQuickEditCompatPath', () => {
+    [
+      { header: null, expected: undefined },
+      { header: 'a=1', expected: undefined },
+      { header: 'x-da-quick-edit-compat=%2Fother.js', expected: undefined },
+      { header: 'da-quick-edit-compat=%2Fscripts%2Fscripts.js', expected: '/scripts/scripts.js' },
+      { header: 'a=1;da-quick-edit-compat=%2Fx%2Fscripts.js; b=2', expected: '/x/scripts.js' },
+      { header: 'da-quick-edit-compat=%E0%A4%A', expected: undefined },
+    ].forEach(({ header, expected }) => {
+      it(`reads ${expected} from ${header}`, () => {
+        assert.strictEqual(quickEdit.getQuickEditCompatPath(header), expected);
+      });
+    });
+  });
 });

@@ -11,9 +11,13 @@
  */
 import { getAemCtx } from '../utils/aemCtx.js';
 import { PREVIEW_HOST, withUpstream } from '../utils/upstream.js';
+import { applyQuickEditCompatToScript, getQuickEditCompatPath } from '../utils/quick-edit.js';
 
 export async function handleAEMProxyRequest({ req, env, daCtx }) {
   const requestUrl = new URL(req.url);
+  // The quick-edit initializer sets this cookie when the site's scripts.js lacks usable exports.
+  const compatPath = getQuickEditCompatPath(req.headers.get('Cookie'));
+  const isCompatScript = req.method === 'GET' && compatPath === daCtx.aemPathname;
   const aemCtx = getAemCtx(env, daCtx);
   const { search } = requestUrl;
   const aemUrl = new URL(`${daCtx.aemPathname}${search}`, aemCtx.previewUrl);
@@ -26,11 +30,19 @@ export async function handleAEMProxyRequest({ req, env, daCtx }) {
     req.headers.set('Authorization', daCtx.siteToken);
   }
 
+  // Read an uncompressed body; re-emitting a decoded body with the origin's encoding garbles it.
+  if (isCompatScript) req.headers.delete('Accept-Encoding');
+
   const response = await withUpstream(PREVIEW_HOST, () => fetch(req, { cf: { cacheTtl: 0 } }));
   if (response.status >= 500) console.warn(`<- ${aemUrl.toString()}. ${response.status} ${response.statusText}`);
 
   if (req.method === 'HEAD') {
     return new Response(null, response);
+  }
+
+  const contentType = (response.headers.get('Content-Type') || '').toLowerCase();
+  if (isCompatScript && response.ok && contentType.includes('javascript')) {
+    return applyQuickEditCompatToScript(response);
   }
 
   return new Response(response.body, response);

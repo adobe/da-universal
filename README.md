@@ -16,11 +16,21 @@ page's CSP nonce when present. If the document already contains a script whose
 `src` ends in `quick-edit-init.js` (optionally followed by a query or fragment),
 the quick-edit injection leaves the document unchanged.
 
-Site JavaScript is proxied unchanged; no quick-edit cookie is required. The
-initializer owns bootstrapping and handles coexistence with legacy quick-edit
-calls in site scripts. It imports the page's `scripts.js` and `aem.js` from the
-same-origin URLs in the head's script tags, so entry scripts in subfolders and local
-development, where those paths start with `/{org}/{site}`, work without changes here.
+Site JavaScript is otherwise proxied unchanged. The initializer owns bootstrapping and
+handles coexistence with legacy quick-edit calls in site scripts. It imports the page's
+`scripts.js` and `aem.js` from the same-origin URLs in the head's script tags, so entry
+scripts in subfolders and local development, where those paths start with `/{org}/{site}`,
+work without changes here.
+
+When the site's `scripts.js` does not export the functions the initializer needs (for
+example, a `lib-franklin.js` project with private `decorateMain` and `loadPage`), the
+initializer sets the `da-quick-edit-compat` cookie to the URL-encoded pathname of that
+script and reloads once. For `GET` requests whose path matches the cookie and whose
+upstream response is successful JavaScript, the proxy requests it uncompressed and
+appends a snippet that imports `quick-edit-init.js` and passes the script's own
+`decorateMain`, `loadBlocks` and `loadPage` (when defined) to `registerCompatibility`.
+Scripts that already reference `quick-edit-init.js` are left unchanged. The worker
+never sets this cookie itself.
 
 ## Developing locally
 

@@ -270,6 +270,81 @@ describe('AEM proxy script pass-through', () => {
     assert.strictEqual(res.headers.get('Content-Length'), String(code.length));
     assert.strictEqual(res.headers.get('Content-Encoding'), 'gzip');
   });
+
+  const compatCookie = 'other=1; da-quick-edit-compat=%2Fscripts%2Fscripts.js';
+  const jsResponse = (code, status = 200) => new Response(code, {
+    status,
+    headers: {
+      'Content-Type': 'application/javascript',
+      'Content-Length': String(code.length),
+      'Content-Encoding': 'gzip',
+    },
+  });
+
+  it('appends the compatibility bootstrap to the script named by the compat cookie', async () => {
+    const req = new Request('https://main--site--org.ue.da.live/scripts/scripts.js', {
+      headers: { Cookie: compatCookie, 'Accept-Encoding': 'gzip' },
+    });
+    const code = 'function decorateMain() {}';
+    globalThis.fetch = async (upstreamReq) => {
+      assert.strictEqual(upstreamReq.headers.get('Accept-Encoding'), null);
+      return jsResponse(code);
+    };
+
+    const res = await handleAEMProxyRequest({ req, env, daCtx: getDaCtx(req) });
+
+    const body = await res.text();
+    assert.strictEqual(res.status, 200);
+    assert.ok(body.startsWith(`${code}\n;import('https://da.live/nx/public/plugins/quick-edit/quick-edit-init.js')`));
+    assert.match(body, /registerCompatibility\(\{\n {4}decorateMain: typeof decorateMain === 'function' \? decorateMain : undefined,/);
+    assert.match(body, /loadBlocks: typeof loadBlocks === 'function' \? loadBlocks : undefined,/);
+    assert.match(body, /loadPage: typeof loadPage === 'function' \? loadPage : undefined,/);
+    assert.strictEqual(res.headers.get('Content-Length'), null);
+    assert.strictEqual(res.headers.get('Content-Encoding'), null);
+    assert.strictEqual(res.headers.get('Content-Type'), 'application/javascript');
+  });
+
+  it('leaves a script that already references quick-edit-init.js unchanged', async () => {
+    const req = new Request('https://main--site--org.ue.da.live/scripts/scripts.js', {
+      headers: { Cookie: compatCookie },
+    });
+    const code = "import('https://da.live/nx/public/plugins/quick-edit/quick-edit-init.js');";
+    globalThis.fetch = async () => jsResponse(code);
+
+    const res = await handleAEMProxyRequest({ req, env, daCtx: getDaCtx(req) });
+
+    assert.strictEqual(await res.text(), code);
+  });
+
+  [
+    { name: 'another script', path: '/scripts/aem.js', status: 200 },
+    { name: 'a failed script', path: '/scripts/scripts.js', status: 404 },
+  ].forEach(({ name, path, status }) => {
+    it(`passes ${name} through unchanged despite the compat cookie`, async () => {
+      const req = new Request(`https://main--site--org.ue.da.live${path}`, {
+        headers: { Cookie: compatCookie, 'Accept-Encoding': 'gzip' },
+      });
+      const code = 'export function loadPage() {}';
+      globalThis.fetch = async () => jsResponse(code, status);
+
+      const res = await handleAEMProxyRequest({ req, env, daCtx: getDaCtx(req) });
+
+      assert.strictEqual(res.status, status);
+      assert.strictEqual(await res.text(), code);
+      assert.strictEqual(res.headers.get('Content-Encoding'), 'gzip');
+    });
+  });
+
+  it('passes a non-JavaScript response through unchanged despite the compat cookie', async () => {
+    const req = new Request('https://main--site--org.ue.da.live/scripts/scripts.js', {
+      headers: { Cookie: compatCookie },
+    });
+    globalThis.fetch = async () => new Response('<html></html>', { headers: { 'Content-Type': 'text/html' } });
+
+    const res = await handleAEMProxyRequest({ req, env, daCtx: getDaCtx(req) });
+
+    assert.strictEqual(await res.text(), '<html></html>');
+  });
 });
 
 describe('AEM proxy upstream failures', () => {
