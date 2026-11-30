@@ -12,6 +12,7 @@
 
 /* eslint-env mocha */
 import assert from 'assert';
+import vm from 'vm';
 import { fromHtml } from 'hast-util-from-html';
 import { toHtml } from 'hast-util-to-html';
 import { select, selectAll } from 'hast-util-select';
@@ -248,19 +249,80 @@ describe('quick-edit head injection', () => {
       assert.ok(select('head script[src$="/quick-edit-init.js"]', fromHtml(html)));
     });
   });
+});
 
-  describe('getQuickEditCompatPath', () => {
-    [
-      { header: null, expected: undefined },
-      { header: 'a=1', expected: undefined },
-      { header: 'x-da-quick-edit-compat=%2Fother.js', expected: undefined },
-      { header: 'da-quick-edit-compat=%2Fscripts%2Fscripts.js', expected: '/scripts/scripts.js' },
-      { header: 'a=1;da-quick-edit-compat=%2Fx%2Fscripts.js; b=2', expected: '/x/scripts.js' },
-      { header: 'da-quick-edit-compat=%E0%A4%A', expected: undefined },
-    ].forEach(({ header, expected }) => {
-      it(`reads ${expected} from ${header}`, () => {
-        assert.strictEqual(quickEdit.getQuickEditCompatPath(header), expected);
-      });
+describe('quick-edit script compatibility', () => {
+  [
+    'export function decorateMain() {}',
+    'export async function decorateMain() {}',
+    'export const decorateMain = () => {};',
+    'export let decorateMain = () => {};',
+    'export function reloadEditable() {}',
+    'export async function reloadEditable() {}',
+    'export const reloadEditable = () => {};',
+    'export let reloadEditable = () => {};',
+    'export { loadPage, decorateMain };',
+    'export {\n  loadPage,\n  decorateMain,\n};',
+    'export { loadPage, reloadEditable };',
+    'export { x as decorateMain };',
+    'export { loadPage, x as reloadEditable };',
+    "export { x as decorateMain } from './other.js';",
+    "import('/quick-edit-init.js');",
+  ].forEach((code) => {
+    it(`does not modify an already supported script: ${code}`, () => {
+      assert.strictEqual(quickEdit.transformScriptForQuickEditCompat(code), code);
     });
+  });
+
+  [
+    'function decorateMain() {}',
+    'function reloadEditable() {}',
+    'export function loadPage() {}',
+    'export function decorateMainOther() {}',
+    'export const decorateMain$ = () => {};',
+    'export default function decorateMain() {}',
+    'export { decorateMain as other };',
+    'export { reloadEditable as other, loadPage };',
+    'export { decorateMainOther };',
+  ].forEach((code) => {
+    it(`adds compatibility when the needed named exports are absent: ${code}`, () => {
+      const out = quickEdit.transformScriptForQuickEditCompat(code);
+      assert.ok(out.startsWith(`${code}\n;globalThis.daQuickEditCompat = {`));
+    });
+  });
+
+  it('registers private functions synchronously without importing or reading the page URL', () => {
+    const code = `const decorateMain = () => 'main';
+const loadBlocks = () => 'blocks';
+const loadPage = () => 'page';`;
+    const context = {};
+    vm.runInNewContext(quickEdit.transformScriptForQuickEditCompat(code), context);
+    assert.strictEqual(context.daQuickEditCompat.decorateMain(), 'main');
+    assert.strictEqual(context.daQuickEditCompat.loadBlocks(), 'blocks');
+    assert.strictEqual(context.daQuickEditCompat.loadPage(), 'page');
+  });
+
+  it('registers undefined for missing functions after a trailing line comment', () => {
+    const context = {};
+    vm.runInNewContext(quickEdit.transformScriptForQuickEditCompat('// no functions'), context);
+    assert.deepStrictEqual(
+      Object.keys(context.daQuickEditCompat),
+      ['decorateMain', 'loadBlocks', 'loadPage'],
+    );
+    assert.ok(Object.values(context.daQuickEditCompat).every((value) => value === undefined));
+  });
+
+  it('preserves the original bytes and headers when no transformation is needed', async () => {
+    const bytes = Uint8Array.from([
+      ...new TextEncoder().encode('export function decorateMain() {} // '), 0xff,
+    ]);
+    const response = new Response(bytes, {
+      headers: { 'Content-Length': String(bytes.length), 'Content-Encoding': 'gzip' },
+    });
+    const result = await quickEdit.applyQuickEditCompatToScript(response);
+    assert.strictEqual(result, response);
+    assert.deepStrictEqual(new Uint8Array(await result.arrayBuffer()), bytes);
+    assert.strictEqual(result.headers.get('Content-Length'), String(bytes.length));
+    assert.strictEqual(result.headers.get('Content-Encoding'), 'gzip');
   });
 });

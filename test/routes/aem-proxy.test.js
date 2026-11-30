@@ -231,7 +231,7 @@ describe('JSON sheet query routing', () => {
   });
 });
 
-describe('AEM proxy script pass-through', () => {
+describe('AEM proxy script compatibility', () => {
   let handleAEMProxyRequest;
   const env = { UE_HOST: 'test-host', UE_SERVICE: 'test-service' };
 
@@ -244,102 +244,119 @@ describe('AEM proxy script pass-through', () => {
     delete globalThis.fetch;
   });
 
-  it('passes the entry script through unchanged with its encoding headers', async () => {
-    const req = new Request('https://main--site--org.ue.da.live/scripts/scripts.js', {
-      headers: { 'Accept-Encoding': 'gzip' },
-    });
-    const daCtx = getDaCtx(req);
-
-    const code = 'function loadPage() {}';
-    globalThis.fetch = async (upstreamReq) => {
-      assert.strictEqual(upstreamReq.headers.get('Accept-Encoding'), 'gzip');
-      return new Response(code, {
+  [
+    'export function decorateMain() {}',
+    'export async function reloadEditable() {}',
+    'const decorateMain = () => {}; export { decorateMain };',
+    'const edit = () => {}; export { edit as reloadEditable };',
+    "import('https://da.live/nx/public/plugins/quick-edit/quick-edit-init.js');",
+  ].forEach((code) => {
+    it(`preserves the source and headers of an already supported script: ${code}`, async () => {
+      const req = new Request('https://main--site--org.ue.da.live/scripts/scripts.js', {
+        headers: { 'Accept-Encoding': 'gzip' },
+      });
+      const bytes = new TextEncoder().encode(code);
+      const upstreamResponse = new Response(bytes, {
         status: 200,
         headers: {
           'Content-Type': 'application/javascript',
-          'Content-Length': String(code.length),
+          'Content-Length': String(bytes.length),
           'Content-Encoding': 'gzip',
+          ETag: '"script-etag"',
         },
       });
-    };
+      globalThis.fetch = async (upstreamReq) => {
+        assert.strictEqual(upstreamReq.headers.get('Accept-Encoding'), null);
+        return upstreamResponse;
+      };
 
-    const res = await handleAEMProxyRequest({ req, env, daCtx });
+      const res = await handleAEMProxyRequest({ req, env, daCtx: getDaCtx(req) });
 
-    assert.strictEqual(res.status, 200);
-    assert.strictEqual(await res.text(), code);
-    assert.strictEqual(res.headers.get('Content-Length'), String(code.length));
-    assert.strictEqual(res.headers.get('Content-Encoding'), 'gzip');
+      assert.strictEqual(res.status, 200);
+      assert.deepStrictEqual(new Uint8Array(await res.arrayBuffer()), bytes);
+      assert.deepStrictEqual([...res.headers], [...upstreamResponse.headers]);
+    });
   });
 
-  const compatCookie = 'other=1; da-quick-edit-compat=%2Fscripts%2Fscripts.js';
   const jsResponse = (code, status = 200) => new Response(code, {
     status,
+    statusText: 'Origin status',
     headers: {
       'Content-Type': 'application/javascript',
       'Content-Length': String(code.length),
       'Content-Encoding': 'gzip',
+      ETag: '"script-etag"',
     },
   });
 
-  it('appends the compatibility bootstrap to the script named by the compat cookie', async () => {
-    const req = new Request('https://main--site--org.ue.da.live/scripts/scripts.js', {
-      headers: { Cookie: compatCookie, 'Accept-Encoding': 'gzip' },
+  [
+    'https://main--site--org.ue.da.live/scripts/scripts.js',
+    'https://main--site--org.ue.da.live/subfolder/scripts.js?v=1',
+    'https://localhost/org/site/subfolder/scripts.js',
+  ].forEach((url) => {
+    it(`appends the compatibility bootstrap without a cookie for ${url}`, async () => {
+      const req = new Request(url, { headers: { 'Accept-Encoding': 'gzip' } });
+      const daCtx = getDaCtx(req);
+      const code = 'function decorateMain() {}';
+      globalThis.fetch = async (upstreamReq) => {
+        assert.strictEqual(new URL(upstreamReq.url).pathname, daCtx.aemPathname);
+        assert.strictEqual(upstreamReq.headers.get('Accept-Encoding'), null);
+        return jsResponse(code);
+      };
+
+      const res = await handleAEMProxyRequest({ req, env, daCtx });
+
+      assert.strictEqual(await res.text(), `${code}
+;globalThis.daQuickEditCompat = {
+  decorateMain: typeof decorateMain === 'function' ? decorateMain : undefined,
+  loadBlocks: typeof loadBlocks === 'function' ? loadBlocks : undefined,
+  loadPage: typeof loadPage === 'function' ? loadPage : undefined,
+};
+`);
+      assert.strictEqual(res.status, 200);
+      assert.strictEqual(res.statusText, 'Origin status');
+      assert.strictEqual(res.headers.get('Content-Length'), null);
+      assert.strictEqual(res.headers.get('Content-Encoding'), null);
+      assert.strictEqual(res.headers.get('Content-Type'), 'application/javascript');
+      assert.strictEqual(res.headers.get('ETag'), '"script-etag"');
+      assert.strictEqual(res.headers.get('Set-Cookie'), null);
     });
-    const code = 'function decorateMain() {}';
-    globalThis.fetch = async (upstreamReq) => {
-      assert.strictEqual(upstreamReq.headers.get('Accept-Encoding'), null);
-      return jsResponse(code);
-    };
-
-    const res = await handleAEMProxyRequest({ req, env, daCtx: getDaCtx(req) });
-
-    const body = await res.text();
-    assert.strictEqual(res.status, 200);
-    assert.ok(body.startsWith(`${code}\n;import('https://da.live/nx/public/plugins/quick-edit/quick-edit-init.js')`));
-    assert.match(body, /registerCompatibility\(\{\n {4}decorateMain: typeof decorateMain === 'function' \? decorateMain : undefined,/);
-    assert.match(body, /loadBlocks: typeof loadBlocks === 'function' \? loadBlocks : undefined,/);
-    assert.match(body, /loadPage: typeof loadPage === 'function' \? loadPage : undefined,/);
-    assert.strictEqual(res.headers.get('Content-Length'), null);
-    assert.strictEqual(res.headers.get('Content-Encoding'), null);
-    assert.strictEqual(res.headers.get('Content-Type'), 'application/javascript');
-  });
-
-  it('leaves a script that already references quick-edit-init.js unchanged', async () => {
-    const req = new Request('https://main--site--org.ue.da.live/scripts/scripts.js', {
-      headers: { Cookie: compatCookie },
-    });
-    const code = "import('https://da.live/nx/public/plugins/quick-edit/quick-edit-init.js');";
-    globalThis.fetch = async () => jsResponse(code);
-
-    const res = await handleAEMProxyRequest({ req, env, daCtx: getDaCtx(req) });
-
-    assert.strictEqual(await res.text(), code);
   });
 
   [
-    { name: 'another script', path: '/scripts/aem.js', status: 200 },
-    { name: 'a failed script', path: '/scripts/scripts.js', status: 404 },
-  ].forEach(({ name, path, status }) => {
-    it(`passes ${name} through unchanged despite the compat cookie`, async () => {
+    { path: '/scripts/aem.js', status: 200, encoding: 'gzip' },
+    { path: '/scripts/not-scripts.js', status: 200, encoding: 'gzip' },
+    { path: '/scripts.js.bak', status: 200, encoding: 'gzip' },
+    { path: '/scripts/scripts.js', status: 404, encoding: null },
+    { path: '/scripts/scripts.js', status: 503, encoding: null },
+  ].forEach(({ path, status, encoding }) => {
+    it(`passes ${path} with status ${status} through unchanged`, async () => {
       const req = new Request(`https://main--site--org.ue.da.live${path}`, {
-        headers: { Cookie: compatCookie, 'Accept-Encoding': 'gzip' },
+        headers: { 'Accept-Encoding': 'gzip' },
       });
       const code = 'export function loadPage() {}';
-      globalThis.fetch = async () => jsResponse(code, status);
+      globalThis.fetch = async (upstreamReq) => {
+        assert.strictEqual(upstreamReq.headers.get('Accept-Encoding'), encoding);
+        return jsResponse(code, status);
+      };
 
       const res = await handleAEMProxyRequest({ req, env, daCtx: getDaCtx(req) });
 
       assert.strictEqual(res.status, status);
       assert.strictEqual(await res.text(), code);
+      assert.strictEqual(res.headers.get('Content-Length'), String(code.length));
       assert.strictEqual(res.headers.get('Content-Encoding'), 'gzip');
     });
   });
 
-  it('passes a non-JavaScript response through unchanged despite the compat cookie', async () => {
+  it('passes a non-JavaScript response through unchanged', async () => {
     const req = new Request('https://main--site--org.ue.da.live/scripts/scripts.js', {
-      headers: { Cookie: compatCookie },
+      headers: { 'Accept-Encoding': 'gzip' },
     });
-    globalThis.fetch = async () => new Response('<html></html>', { headers: { 'Content-Type': 'text/html' } });
+    globalThis.fetch = async (upstreamReq) => {
+      assert.strictEqual(upstreamReq.headers.get('Accept-Encoding'), null);
+      return new Response('<html></html>', { headers: { 'Content-Type': 'text/html' } });
+    };
 
     const res = await handleAEMProxyRequest({ req, env, daCtx: getDaCtx(req) });
 

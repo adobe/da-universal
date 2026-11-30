@@ -28,16 +28,13 @@ const QUICK_EDIT_IMPORT_MAP = {
 
 const QUICK_EDIT_INIT = 'https://da.live/nx/public/plugins/quick-edit/quick-edit-init.js';
 
-export const QUICK_EDIT_COMPAT_COOKIE = 'da-quick-edit-compat';
-
 // Appended to a site's scripts.js that does not export the functions the initializer
 // needs. It runs in the script's own scope, so private functions are reachable there.
-const QUICK_EDIT_COMPAT_BOOTSTRAP = `;import('${QUICK_EDIT_INIT}')
-  .then(({ registerCompatibility }) => registerCompatibility({
-    decorateMain: typeof decorateMain === 'function' ? decorateMain : undefined,
-    loadBlocks: typeof loadBlocks === 'function' ? loadBlocks : undefined,
-    loadPage: typeof loadPage === 'function' ? loadPage : undefined,
-  }));
+const QUICK_EDIT_COMPAT_BOOTSTRAP = `;globalThis.daQuickEditCompat = {
+  decorateMain: typeof decorateMain === 'function' ? decorateMain : undefined,
+  loadBlocks: typeof loadBlocks === 'function' ? loadBlocks : undefined,
+  loadPage: typeof loadPage === 'function' ? loadPage : undefined,
+};
 `;
 
 /** @param {object} map */
@@ -158,29 +155,26 @@ export function prepareQuickEditDocument(html, nonce) {
 }
 
 /**
- * Read the scripts.js pathname the initializer asked to make compatible.
- * @param {string | null} cookieHeader The raw Cookie header
- * @returns {string | undefined}
+ * Detect named exports the initializer can use without the compatibility fallback.
+ * @param {string} code The scripts.js source
+ * @returns {boolean}
  */
-export function getQuickEditCompatPath(cookieHeader) {
-  if (!cookieHeader) return undefined;
-  const match = cookieHeader.match(new RegExp(`(?:^|;\\s*)${QUICK_EDIT_COMPAT_COOKIE}=([^;]+)`));
-  if (!match) return undefined;
-  try {
-    return decodeURIComponent(match[1]);
-  } catch {
-    return undefined;
-  }
+function exportsQuickEditFunctions(code) {
+  if (/\bexport\s+(?:(?:async\s+)?function\s+|(?:const|let)\s+)(?:decorateMain|reloadEditable)(?![\w$])/.test(code)) return true;
+
+  return [...code.matchAll(/\bexport\s*\{([^}]*)\}/g)].some(([, list]) => list
+    .split(',')
+    .some((entry) => /^(?:decorateMain|reloadEditable)$/.test(entry.trim().split(/\s+as\s+/).at(-1))));
 }
 
 /**
  * Append the compatibility bootstrap to a scripts.js source, unless it already
- * references quick-edit-init.js.
+ * exports decorateMain/reloadEditable or references quick-edit-init.js.
  * @param {string} code The scripts.js source
  * @returns {string}
  */
 export function transformScriptForQuickEditCompat(code) {
-  if (code.includes('quick-edit-init.js')) return code;
+  if (code.includes('quick-edit-init.js') || exportsQuickEditFunctions(code)) return code;
   return `${code}\n${QUICK_EDIT_COMPAT_BOOTSTRAP}`;
 }
 
@@ -190,12 +184,15 @@ export function transformScriptForQuickEditCompat(code) {
  * @returns {Promise<Response>}
  */
 export async function applyQuickEditCompatToScript(response) {
-  const code = transformScriptForQuickEditCompat(await response.text());
+  const code = await response.clone().text();
+  const transformed = transformScriptForQuickEditCompat(code);
+  if (transformed === code) return response;
+
   const headers = new Headers(response.headers);
   // The body length changed and it is no longer encoded as the origin declared.
   headers.delete('Content-Length');
   headers.delete('Content-Encoding');
-  return new Response(code, {
+  return new Response(transformed, {
     status: response.status,
     statusText: response.statusText,
     headers,

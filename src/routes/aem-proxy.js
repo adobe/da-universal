@@ -11,13 +11,11 @@
  */
 import { getAemCtx } from '../utils/aemCtx.js';
 import { PREVIEW_HOST, withUpstream } from '../utils/upstream.js';
-import { applyQuickEditCompatToScript, getQuickEditCompatPath } from '../utils/quick-edit.js';
+import { applyQuickEditCompatToScript } from '../utils/quick-edit.js';
 
 export async function handleAEMProxyRequest({ req, env, daCtx }) {
   const requestUrl = new URL(req.url);
-  // The quick-edit initializer sets this cookie when the site's scripts.js lacks usable exports.
-  const compatPath = getQuickEditCompatPath(req.headers.get('Cookie'));
-  const isCompatScript = req.method === 'GET' && compatPath === daCtx.aemPathname;
+  const isCompatScript = req.method === 'GET' && daCtx.aemPathname.endsWith('/scripts.js');
   const aemCtx = getAemCtx(env, daCtx);
   const { search } = requestUrl;
   const aemUrl = new URL(`${daCtx.aemPathname}${search}`, aemCtx.previewUrl);

@@ -22,15 +22,16 @@ handles coexistence with legacy quick-edit calls in site scripts. It imports the
 scripts in subfolders and local development, where those paths start with `/{org}/{site}`,
 work without changes here.
 
-When the site's `scripts.js` does not export the functions the initializer needs (for
-example, a `lib-franklin.js` project with private `decorateMain` and `loadPage`), the
-initializer sets the `da-quick-edit-compat` cookie to the URL-encoded pathname of that
-script and reloads once. For `GET` requests whose path matches the cookie and whose
-upstream response is successful JavaScript, the proxy requests it uncompressed and
-appends a snippet that imports `quick-edit-init.js` and passes the script's own
-`decorateMain`, `loadBlocks` and `loadPage` (when defined) to `registerCompatibility`.
-Scripts that already reference `quick-edit-init.js` are left unchanged. The worker
-never sets this cookie itself.
+For `GET` requests whose path ends in `/scripts.js`, the proxy requests an
+uncompressed response. If it is successful JavaScript and the script does not
+export `decorateMain` or `reloadEditable`, the proxy appends a synchronous snippet
+that exposes the script's own `decorateMain`, `loadBlocks` and `loadPage` (when
+defined) as `globalThis.daQuickEditCompat`. This lets the initializer support, for
+example, `lib-franklin.js` projects with private functions without a cookie or page
+reload. Named function and variable exports, export lists and aliased exports are
+recognized. Scripts that already reference `quick-edit-init.js` are also left
+unchanged. Only modified responses have `Content-Length` and `Content-Encoding`
+removed; `HEAD` requests are unchanged.
 
 ## Developing locally
 
