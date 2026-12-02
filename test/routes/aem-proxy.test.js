@@ -159,19 +159,12 @@ describe('native AEM HEAD proxying', () => {
   });
 
   [200, 304, 403, 404, 503].forEach((status) => {
-    it(`does not inject Quick Edit into a HEAD entry script with status ${status}`, async () => {
+    it(`preserves HEAD status ${status} and headers for an entry script`, async () => {
       const req = new Request('https://main--site--org.preview.da.live/scripts/scripts.js', {
         method: 'HEAD',
-        headers: {
-          Cookie: 'da-quick-edit=%2Fscripts%2Fscripts.js',
-          'Accept-Encoding': 'gzip',
-        },
+        headers: { 'Accept-Encoding': 'gzip' },
       });
-      const { handleAEMProxyRequest } = await esmock('../../src/routes/aem-proxy.js', {
-        '../../src/utils/quick-edit.js': {
-          applyQuickEditToScript: async () => assert.fail('HEAD must not inject Quick Edit'),
-        },
-      });
+      const { handleAEMProxyRequest } = await esmock('../../src/routes/aem-proxy.js');
       const headers = {
         'Content-Type': 'application/javascript',
         'Content-Length': '12345',
@@ -238,7 +231,7 @@ describe('JSON sheet query routing', () => {
   });
 });
 
-describe('AEM proxy quick-edit', () => {
+describe('AEM proxy script compatibility', () => {
   let handleAEMProxyRequest;
   const env = { UE_HOST: 'test-host', UE_SERVICE: 'test-service' };
 
@@ -251,58 +244,123 @@ describe('AEM proxy quick-edit', () => {
     delete globalThis.fetch;
   });
 
-  it('appends the bootstrap to the entry script matched by the cookie', async () => {
-    const req = new Request('https://main--site--org.ue.da.live/scripts/scripts.js', {
-      headers: { Cookie: 'da-quick-edit=%2Fscripts%2Fscripts.js' },
+  [
+    'export function decorateMain() {}',
+    'export async function reloadEditable() {}',
+    'const decorateMain = () => {}; export { decorateMain };',
+    'const edit = () => {}; export { edit as reloadEditable };',
+    "import('https://da.live/nx/public/plugins/quick-edit/quick-edit-init.js');",
+  ].forEach((code) => {
+    it(`preserves the source and headers of an already supported script: ${code}`, async () => {
+      const req = new Request('https://main--site--org.ue.da.live/scripts/scripts.js', {
+        headers: { 'Accept-Encoding': 'gzip' },
+      });
+      const bytes = new TextEncoder().encode(code);
+      const upstreamResponse = new Response(bytes, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/javascript',
+          'Content-Length': String(bytes.length),
+          'Content-Encoding': 'gzip',
+          ETag: '"script-etag"',
+        },
+      });
+      globalThis.fetch = async (upstreamReq) => {
+        assert.strictEqual(upstreamReq.headers.get('Accept-Encoding'), null);
+        return upstreamResponse;
+      };
+
+      const res = await handleAEMProxyRequest({ req, env, daCtx: getDaCtx(req) });
+
+      assert.strictEqual(res.status, 200);
+      assert.deepStrictEqual(new Uint8Array(await res.arrayBuffer()), bytes);
+      assert.deepStrictEqual([...res.headers], [...upstreamResponse.headers]);
     });
-    const daCtx = getDaCtx(req);
-
-    globalThis.fetch = async () => new Response('function loadPage() {}', {
-      status: 200,
-      headers: { 'Content-Type': 'application/javascript' },
-    });
-
-    const res = await handleAEMProxyRequest({ req, env, daCtx });
-
-    assert.strictEqual(res.status, 200);
-    const code = await res.text();
-    assert.ok(code.includes('function loadPage() {}'));
-    assert.ok(code.includes('quick-edit'));
   });
 
-  it('does not inject for a script that does not match the cookie path', async () => {
-    const req = new Request('https://main--site--org.ue.da.live/scripts/other.js', {
-      headers: { Cookie: 'da-quick-edit=%2Fscripts%2Fscripts.js' },
-    });
-    const daCtx = getDaCtx(req);
-
-    globalThis.fetch = async () => new Response('function loadPage() {}', {
-      status: 200,
-      headers: { 'Content-Type': 'application/javascript' },
-    });
-
-    const res = await handleAEMProxyRequest({ req, env, daCtx });
-
-    assert.strictEqual(res.status, 200);
-    assert.strictEqual(await res.text(), 'function loadPage() {}');
+  const jsResponse = (code, status = 200) => new Response(code, {
+    status,
+    statusText: 'Origin status',
+    headers: {
+      'Content-Type': 'application/javascript',
+      'Content-Length': String(code.length),
+      'Content-Encoding': 'gzip',
+      ETag: '"script-etag"',
+    },
   });
 
-  it('does not synthesize HTML for a 404 entry script request', async () => {
+  [
+    'https://main--site--org.ue.da.live/scripts/scripts.js',
+    'https://main--site--org.ue.da.live/subfolder/scripts.js?v=1',
+    'https://localhost/org/site/subfolder/scripts.js',
+  ].forEach((url) => {
+    it(`appends the compatibility bootstrap without a cookie for ${url}`, async () => {
+      const req = new Request(url, { headers: { 'Accept-Encoding': 'gzip' } });
+      const daCtx = getDaCtx(req);
+      const code = 'function decorateMain() {}';
+      globalThis.fetch = async (upstreamReq) => {
+        assert.strictEqual(new URL(upstreamReq.url).pathname, daCtx.aemPathname);
+        assert.strictEqual(upstreamReq.headers.get('Accept-Encoding'), null);
+        return jsResponse(code);
+      };
+
+      const res = await handleAEMProxyRequest({ req, env, daCtx });
+
+      assert.strictEqual(await res.text(), `${code}
+;globalThis.daQuickEditCompat = {
+  decorateMain: typeof decorateMain === 'function' ? decorateMain : undefined,
+  loadBlocks: typeof loadBlocks === 'function' ? loadBlocks : undefined,
+  loadPage: typeof loadPage === 'function' ? loadPage : undefined,
+};
+`);
+      assert.strictEqual(res.status, 200);
+      assert.strictEqual(res.statusText, 'Origin status');
+      assert.strictEqual(res.headers.get('Content-Length'), null);
+      assert.strictEqual(res.headers.get('Content-Encoding'), null);
+      assert.strictEqual(res.headers.get('Content-Type'), 'application/javascript');
+      assert.strictEqual(res.headers.get('ETag'), '"script-etag"');
+      assert.strictEqual(res.headers.get('Set-Cookie'), null);
+    });
+  });
+
+  [
+    { path: '/scripts/aem.js', status: 200, encoding: 'gzip' },
+    { path: '/scripts/not-scripts.js', status: 200, encoding: 'gzip' },
+    { path: '/scripts.js.bak', status: 200, encoding: 'gzip' },
+    { path: '/scripts/scripts.js', status: 404, encoding: null },
+    { path: '/scripts/scripts.js', status: 503, encoding: null },
+  ].forEach(({ path, status, encoding }) => {
+    it(`passes ${path} with status ${status} through unchanged`, async () => {
+      const req = new Request(`https://main--site--org.ue.da.live${path}`, {
+        headers: { 'Accept-Encoding': 'gzip' },
+      });
+      const code = 'export function loadPage() {}';
+      globalThis.fetch = async (upstreamReq) => {
+        assert.strictEqual(upstreamReq.headers.get('Accept-Encoding'), encoding);
+        return jsResponse(code, status);
+      };
+
+      const res = await handleAEMProxyRequest({ req, env, daCtx: getDaCtx(req) });
+
+      assert.strictEqual(res.status, status);
+      assert.strictEqual(await res.text(), code);
+      assert.strictEqual(res.headers.get('Content-Length'), String(code.length));
+      assert.strictEqual(res.headers.get('Content-Encoding'), 'gzip');
+    });
+  });
+
+  it('passes a non-JavaScript response through unchanged', async () => {
     const req = new Request('https://main--site--org.ue.da.live/scripts/scripts.js', {
-      headers: { Cookie: 'da-quick-edit=%2Fscripts%2Fscripts.js' },
+      headers: { 'Accept-Encoding': 'gzip' },
     });
-    const daCtx = getDaCtx(req);
+    globalThis.fetch = async (upstreamReq) => {
+      assert.strictEqual(upstreamReq.headers.get('Accept-Encoding'), null);
+      return new Response('<html></html>', { headers: { 'Content-Type': 'text/html' } });
+    };
 
-    globalThis.fetch = async () => new Response('missing script', {
-      status: 404,
-      headers: { 'Content-Type': 'application/javascript' },
-    });
+    const res = await handleAEMProxyRequest({ req, env, daCtx: getDaCtx(req) });
 
-    const res = await handleAEMProxyRequest({ req, env, daCtx });
-
-    assert.strictEqual(res.status, 404);
-    assert.strictEqual(await res.text(), 'missing script');
-    assert.strictEqual(res.headers.get('Set-Cookie'), null);
+    assert.strictEqual(await res.text(), '<html></html>');
   });
 });
 
