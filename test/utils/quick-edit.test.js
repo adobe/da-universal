@@ -252,6 +252,11 @@ describe('quick-edit head injection', () => {
 });
 
 describe('quick-edit script compatibility', () => {
+  it('does not modify a script that references the initializer', () => {
+    const code = "import('/quick-edit-init.js');";
+    assert.strictEqual(quickEdit.transformScriptForQuickEditCompat(code), code);
+  });
+
   [
     'export function decorateMain() {}',
     'export async function decorateMain() {}',
@@ -267,14 +272,6 @@ describe('quick-edit script compatibility', () => {
     'export { x as decorateMain };',
     'export { loadPage, x as reloadEditable };',
     "export { x as decorateMain } from './other.js';",
-    "import('/quick-edit-init.js');",
-  ].forEach((code) => {
-    it(`does not modify an already supported script: ${code}`, () => {
-      assert.strictEqual(quickEdit.transformScriptForQuickEditCompat(code), code);
-    });
-  });
-
-  [
     'function decorateMain() {}',
     'function reloadEditable() {}',
     'export function loadPage() {}',
@@ -285,10 +282,26 @@ describe('quick-edit script compatibility', () => {
     'export { reloadEditable as other, loadPage };',
     'export { decorateMainOther };',
   ].forEach((code) => {
-    it(`adds compatibility when the needed named exports are absent: ${code}`, () => {
+    it(`adds compatibility regardless of named exports: ${code}`, () => {
       const out = quickEdit.transformScriptForQuickEditCompat(code);
       assert.ok(out.startsWith(`${code}\n;globalThis.daQuickEditCompat = {`));
     });
+  });
+
+  it('exposes private loadPage alongside exported decorateMain in a boilerplate-like module', async () => {
+    const code = `export function decorateMain() { return 'main'; }
+function loadPage() { return 'page'; }
+const searchParams = new URLSearchParams('?quick-edit');
+if (!searchParams.has('quick-edit')) loadPage();`;
+    const transformed = quickEdit.transformScriptForQuickEditCompat(code);
+    try {
+      const module = await import(`data:text/javascript,${encodeURIComponent(transformed)}`);
+      assert.strictEqual(module.loadPage, undefined);
+      assert.strictEqual(globalThis.daQuickEditCompat.decorateMain, module.decorateMain);
+      assert.strictEqual(globalThis.daQuickEditCompat.loadPage(), 'page');
+    } finally {
+      delete globalThis.daQuickEditCompat;
+    }
   });
 
   it('registers private functions synchronously without importing or reading the page URL', () => {
@@ -314,7 +327,7 @@ const loadPage = () => 'page';`;
 
   it('preserves the original bytes and headers when no transformation is needed', async () => {
     const bytes = Uint8Array.from([
-      ...new TextEncoder().encode('export function decorateMain() {} // '), 0xff,
+      ...new TextEncoder().encode("import('/quick-edit-init.js'); // "), 0xff,
     ]);
     const response = new Response(bytes, {
       headers: { 'Content-Length': String(bytes.length), 'Content-Encoding': 'gzip' },
