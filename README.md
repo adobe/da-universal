@@ -33,6 +33,31 @@ recognized. Scripts that already reference `quick-edit-init.js` are also left
 unchanged. Only modified responses have `Content-Length` and `Content-Encoding`
 removed; `HEAD` requests are unchanged.
 
+## Login
+
+Sites on `${ref}--${site}--${org}.preview.da.live` can sign the author in with IMS at the top level,
+without the editor iframe that `/gimme_cookie` needs.
+
+1. `GET /.login?path=/page` on the site sets a `login_nonce` cookie
+   (`HttpOnly; SameSite=Lax; Path=/.login`, 10 minutes) and redirects to IMS. The request uses the
+   authorization code flow with PKCE (S256).
+   The `state` is `base64url(json).base64url(HMAC-SHA-256)`, signed with `LOGIN_STATE_SIGN_SECRET`.
+   It holds the site host, the return path, a SHA-256 hash of the nonce, and an expiry.
+2. IMS only accepts fixed redirect URIs, so it calls back to `https://login.preview.da.live/.login/ack`.
+   That host verifies the state signature and that the host is a `ref--site--org` preview host. It then
+   redirects the code, unexchanged, with the state to the site's `/.login/ack`.
+3. The site's `/.login/ack` verifies the state again and checks that it was started on this host. It also
+   checks that the nonce cookie matches the hash in the state. Only then does it redeem the code at
+   `/ims/token/v3`, using the PKCE verifier derived from the nonce. A code that leaks on the way can't be
+   redeemed without that browser's cookie.
+   Like `/gimme_cookie`, it then exchanges the IMS token for a site token. It sets
+   `auth_token` and `site_token` as `HttpOnly; Secure; SameSite=Lax` (not partitioned) and
+   redirects to the return path.
+
+Configuration: `IMS_HOST`, `IMS_CLIENT_ID`, `IMS_SCOPE`, `LOGIN_HOST` and `LOGIN_SITE_SUFFIX` vars, plus the
+`LOGIN_STATE_SIGN_SECRET` secret. `IMS_CLIENT_SECRET` is optional and is sent only when set. Without these
+vars the `/.login` routes are off, which is the case in the dev and stage environments.
+
 ## Developing locally
 
 ### Run
