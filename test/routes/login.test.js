@@ -28,9 +28,10 @@ const env = {
   AEM_API: 'https://api.aem.live',
 };
 
-const nonceFrom = (res) => res.headers.getSetCookie()
-  .find((c) => c.startsWith('login_nonce='))
-  .split(';')[0].split('=')[1];
+const nonceSetCookie = (res) => res.headers.getSetCookie().find((c) => c.startsWith('login_nonce_'));
+const nonceFrom = (res) => nonceSetCookie(res).split(';')[0].split('=')[1];
+// the Cookie header a browser sends back for the nonce cookie of a login
+const nonceCookieOf = async (nonce) => `login_nonce_${(await hashNonce(nonce)).slice(0, 16)}=${nonce}`;
 
 let calls;
 const stubFetch = (handlers) => {
@@ -56,14 +57,15 @@ async function start(path = '/docs/page?x=1') {
   };
 }
 
-function ack({
-  state, code = 'thecode', nonce, host = SITE, error,
+async function ack({
+  state, code = 'thecode', nonce, host = SITE, error, cookies,
 }) {
   const url = new URL(`https://${host}/.login/ack`);
   if (code) url.searchParams.set('code', code);
   if (error) url.searchParams.set('error', error);
   url.searchParams.set('state', state);
-  const req = new Request(url, { headers: nonce ? { Cookie: `other=1; login_nonce=${nonce}` } : {} });
+  const cookie = cookies ?? (nonce ? `other=1; ${await nonceCookieOf(nonce)}` : undefined);
+  const req = new Request(url, { headers: cookie ? { Cookie: cookie } : {} });
   return siteAck({ req, env, daCtx: getDaCtx(req) });
 }
 
@@ -91,8 +93,9 @@ describe('login', () => {
     it('sets a short-lived Lax nonce cookie scoped to /.login', async () => {
       const { res, nonce } = await start();
 
-      const cookie = res.headers.getSetCookie()[0];
+      const cookie = nonceSetCookie(res);
       assert.match(nonce, /^[0-9a-f-]{36}$/);
+      assert.ok(cookie.startsWith(await nonceCookieOf(nonce)));
       assert.match(cookie, /HttpOnly/);
       assert.match(cookie, /SameSite=Lax/);
       assert.match(cookie, /Path=\/\.login;/);
@@ -209,7 +212,8 @@ describe('login', () => {
       const back = new URL(relayed.headers.get('Location'));
       assert.strictEqual(back.hostname, STAGE_SITE);
 
-      const req = new Request(back, { headers: { Cookie: `login_nonce=${nonceFrom(started)}` } });
+      const Cookie = await nonceCookieOf(nonceFrom(started));
+      const req = new Request(back, { headers: { Cookie } });
       const done = await siteAck({ req, env: stageEnv, daCtx: getDaCtx(req) });
       assert.strictEqual(done.headers.get('Location'), `https://${STAGE_SITE}/p`);
       assert.ok(done.headers.getSetCookie()[0].startsWith('auth_token=a.b.c;'));
@@ -256,7 +260,8 @@ describe('login', () => {
 
       const [auth, clearNonce, site] = res.headers.getSetCookie();
       assert.strictEqual(auth, 'auth_token=a.b.c; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=84600');
-      assert.match(clearNonce, /^login_nonce=; .*Max-Age=0/);
+      assert.ok(clearNonce.startsWith(`${(await nonceCookieOf(nonce)).split('=')[0]}=; `));
+      assert.match(clearNonce, /Max-Age=0/);
       assert.match(site, /^site_token=st; Secure; Path=\/; HttpOnly; SameSite=Lax; Max-Age=\d+$/);
     });
 
@@ -268,7 +273,7 @@ describe('login', () => {
       const { nonce, state } = await start();
 
       await siteAck({
-        req: new Request(`https://${SITE}/.login/ack?code=c&state=${encodeURIComponent(state)}`, { headers: { Cookie: `login_nonce=${nonce}` } }),
+        req: new Request(`https://${SITE}/.login/ack?code=c&state=${encodeURIComponent(state)}`, { headers: { Cookie: await nonceCookieOf(nonce) } }),
         env: { ...env, IMS_CLIENT_SECRET: 'shh' },
         daCtx: { org: 'org', site: 'site' },
       });
@@ -297,6 +302,34 @@ describe('login', () => {
       assert.strictEqual(calls.length, 0);
     });
 
+    it('lets two tabs sign in at the same time', async () => {
+      stubFetch([
+        ['https://ims.example/', imsTokens],
+        ['https://api.aem.live/', () => json({})],
+      ]);
+      const first = await start('/first');
+      const second = await start('/second');
+      const cookies = `${await nonceCookieOf(first.nonce)}; ${await nonceCookieOf(second.nonce)}`;
+
+      const secondDone = await ack({ state: second.state, cookies });
+      const firstDone = await ack({ state: first.state, cookies });
+
+      assert.strictEqual(secondDone.headers.get('Location'), `https://${SITE}/second`);
+      assert.strictEqual(firstDone.headers.get('Location'), `https://${SITE}/first`);
+    });
+
+    it('refuses a nonce cookie named for another login', async () => {
+      stubFetch([]);
+      const { state, nonce } = await start();
+      const { nonce: other } = await start();
+      const otherName = (await nonceCookieOf(other)).split('=')[0];
+
+      const res = await ack({ state, cookies: `${otherName}=${nonce}` });
+
+      assert.strictEqual(res.status, 403);
+      assert.strictEqual(calls.length, 0);
+    });
+
     it('refuses a state started on another site', async () => {
       stubFetch([]);
       const { state, nonce } = await start();
@@ -317,6 +350,8 @@ describe('login', () => {
 
       assert.strictEqual(res.status, 403);
       assert.match(await res.text(), /href="\/\.login\?path=%2Fdocs%2Fpage%3Fx%3D1"/);
+      const nonceName = (await nonceCookieOf(nonce)).split('=')[0];
+      assert.ok(res.headers.getSetCookie().some((c) => c.startsWith(`${nonceName}=; `) && c.includes('Max-Age=0')));
       assert.strictEqual(calls.length, 0);
     });
 

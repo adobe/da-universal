@@ -38,8 +38,9 @@ removed; `HEAD` requests are unchanged.
 Sites on `${ref}--${site}--${org}.preview.da.live` can sign the author in with IMS at the top level,
 without the editor iframe that `/gimme_cookie` needs.
 
-1. `GET /.login?path=/page` on the site sets a `login_nonce` cookie
-   (`HttpOnly; SameSite=Lax; Path=/.login`, 10 minutes) and redirects to IMS. The request uses the
+1. `GET /.login?path=/page` on the site sets a `login_nonce_<hash>` cookie
+   (`HttpOnly; SameSite=Lax; Path=/.login`, 10 minutes) and redirects to IMS. Each attempt has its own
+   cookie, named after the start of the nonce hash, so logins started in two tabs don't interfere. The request uses the
    authorization code flow with PKCE (S256).
    The `state` is `base64url(json).base64url(HMAC-SHA-256)`, signed with `LOGIN_STATE_SIGN_SECRET`.
    It holds the site host, the return path, a SHA-256 hash of the nonce, and an expiry.

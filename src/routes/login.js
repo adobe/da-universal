@@ -17,7 +17,6 @@ import {
 
 export const LOGIN_PATH = '/.login';
 export const LOGIN_ACK_PATH = '/.login/ack';
-const NONCE_COOKIE = 'login_nonce';
 // same lifetime as the cookie gimme_cookie sets
 const AUTH_MAX_AGE = 84600;
 
@@ -26,7 +25,11 @@ const LOGIN_HEADERS = {
   'Referrer-Policy': 'no-referrer',
 };
 
-const nonceCookie = (value, maxAge) => buildCookie(NONCE_COOKIE, value, {
+// one cookie per attempt, named after the nonce hash the state carries, so a login started in
+// another tab does not replace it
+const nonceCookieName = (nonceHash) => `login_nonce_${String(nonceHash).slice(0, 16)}`;
+
+const nonceCookie = (name, value, maxAge) => buildCookie(name, value, {
   sameSite: 'Lax', path: LOGIN_PATH, maxAge,
 });
 
@@ -38,14 +41,14 @@ function redirect(location, cookies = []) {
 
 const escapeHtml = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-function failure(status, message, retryPath) {
+function failure(status, message, retryPath, nonceName) {
   const retry = retryPath
     ? `<p><a href="${escapeHtml(`${LOGIN_PATH}?path=${encodeURIComponent(retryPath)}`)}">Try signing in again</a></p>`
     : '';
   const body = `<html><body><h1>${status}: Sign in failed</h1><p>${escapeHtml(message)}</p>${retry}</body></html>`;
   const headers = new Headers({ ...LOGIN_HEADERS, 'Content-Type': 'text/html' });
   // a failed attempt cannot be resumed, so its nonce is of no further use
-  if (retryPath) headers.append('Set-Cookie', nonceCookie('', 0));
+  if (nonceName) headers.append('Set-Cookie', nonceCookie(nonceName, '', 0));
   return new Response(body, { status, headers });
 }
 
@@ -72,10 +75,11 @@ export async function startLogin({ req, env }) {
   }
 
   const nonce = crypto.randomUUID();
+  const nonceHash = await hashNonce(nonce);
   const state = await signState(env.LOGIN_STATE_SIGN_SECRET, {
     h: url.hostname,
     p: safePath(url.searchParams.get('path')),
-    n: await hashNonce(nonce),
+    n: nonceHash,
     e: Date.now() + STATE_TTL_SECONDS * 1000,
   });
   const verifier = await pkceVerifier(env.LOGIN_STATE_SIGN_SECRET, nonce);
@@ -91,7 +95,8 @@ export async function startLogin({ req, env }) {
     code_challenge_method: 'S256',
   }).toString();
 
-  return redirect(authorize.toString(), [nonceCookie(nonce, STATE_TTL_SECONDS)]);
+  const cookie = nonceCookie(nonceCookieName(nonceHash), nonce, STATE_TTL_SECONDS);
+  return redirect(authorize.toString(), [cookie]);
 }
 
 /**
@@ -155,25 +160,26 @@ export async function siteAck({ req, env, daCtx }) {
   }
   const path = safePath(payload.p);
 
-  const nonce = readCookie(req, NONCE_COOKIE);
+  const nonceName = nonceCookieName(payload.n);
+  const nonce = readCookie(req, nonceName);
   if (!nonce || await hashNonce(nonce) !== payload.n) {
-    return failure(403, 'This sign in was not started in this browser.', path);
+    return failure(403, 'This sign in was not started in this browser.', path, nonceName);
   }
 
   if (searchParams.get('error')) {
-    return failure(403, 'Adobe sign in did not complete.', path);
+    return failure(403, 'Adobe sign in did not complete.', path, nonceName);
   }
   const code = searchParams.get('code');
-  if (!code) return failure(400, 'The sign in response carried no code.', path);
+  if (!code) return failure(400, 'The sign in response carried no code.', path, nonceName);
 
   const verifier = await pkceVerifier(env.LOGIN_STATE_SIGN_SECRET, nonce);
   const tokens = await exchangeCode(env, code, verifier);
-  if (!tokens) return failure(502, 'The sign in could not be completed with Adobe.', path);
+  if (!tokens) return failure(502, 'The sign in could not be completed with Adobe.', path, nonceName);
 
   const accessToken = String(tokens.access_token).replace(/[^a-zA-Z0-9\-_.=]/g, '');
   const cookies = [
     buildCookie('auth_token', accessToken, { sameSite: 'Lax', maxAge: AUTH_MAX_AGE }),
-    nonceCookie('', 0),
+    nonceCookie(nonceName, '', 0),
   ];
 
   const { org, site } = daCtx;
