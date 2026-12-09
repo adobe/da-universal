@@ -40,19 +40,23 @@ function getRefSiteOrgPath(hostname, pathname) {
   };
 }
 
+/**
+ * The value of the last cookie with this name. A site can hold both the partitioned cookie
+ * gimme_cookie sets and the one /.login sets; the browser sends the newer one last.
+ */
+function getLastCookie(req, name) {
+  const cookies = req.headers.get('Cookie') || '';
+  const matches = [...cookies.matchAll(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`, 'g'))];
+  return matches.at(-1)?.[1];
+}
+
 function getAuthToken(req) {
   if (req.headers.get('Authorization')) {
     return req.headers.get('Authorization');
   }
 
-  const cookies = req.headers.get('Cookie');
-  if (cookies) {
-    const authTokenMatch = cookies.match(/auth_token=([^;]+)/);
-    if (authTokenMatch && authTokenMatch[1]) {
-      return `Bearer ${authTokenMatch[1]}`;
-    }
-  }
-  return undefined;
+  const authToken = getLastCookie(req, 'auth_token');
+  return authToken ? `Bearer ${authToken}` : undefined;
 }
 
 function getSiteToken(req) {
@@ -61,14 +65,8 @@ function getSiteToken(req) {
     return siteTokenHeader;
   }
 
-  const cookies = req.headers.get('Cookie');
-  if (cookies) {
-    const siteTokenMatch = cookies.match(/site_token=([^;]+)/);
-    if (siteTokenMatch && siteTokenMatch[1]) {
-      return `token ${siteTokenMatch[1]}`;
-    }
-  }
-  return undefined;
+  const siteToken = getLastCookie(req, 'site_token');
+  return siteToken ? `token ${siteToken}` : undefined;
 }
 
 /**
