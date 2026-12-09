@@ -11,14 +11,15 @@
  */
 import { buildCookie, exchangeSiteToken, siteTokenCookie } from './cookie.js';
 import {
-  STATE_TTL_SECONDS, b64urlDecode, hashNonce, isLoginSiteHost, pkceChallenge, pkceVerifier,
+  STATE_TTL_SECONDS, hashNonce, isLoginSiteHost, pkceChallenge, pkceVerifier,
   safePath, signState, verifyState,
 } from '../utils/login-state.js';
 
 export const LOGIN_PATH = '/.login';
 export const LOGIN_ACK_PATH = '/.login/ack';
 const NONCE_COOKIE = 'login_nonce';
-const FALLBACK_MAX_AGE = 84600;
+// same lifetime as the cookie gimme_cookie sets
+const AUTH_MAX_AGE = 84600;
 
 const LOGIN_HEADERS = {
   'Cache-Control': 'no-store',
@@ -113,22 +114,6 @@ export async function relayAck({ req, env }) {
   return redirect(target.toString());
 }
 
-function authMaxAge(tokens) {
-  const expiresIn = Number(tokens.expires_in);
-  // IMS answers expires_in in milliseconds
-  if (Number.isFinite(expiresIn) && expiresIn > 0) return Math.floor(expiresIn / 1000);
-  try {
-    const claims = JSON.parse(new TextDecoder().decode(b64urlDecode(tokens.access_token.split('.')[1])));
-    const left = Math.floor(
-      (Number(claims.created_at) + Number(claims.expires_in) - Date.now()) / 1000,
-    );
-    if (Number.isFinite(left) && left > 0) return left;
-  } catch {
-    // no readable claims, use the fallback
-  }
-  return FALLBACK_MAX_AGE;
-}
-
 async function exchangeCode(env, code, verifier) {
   const body = new URLSearchParams({
     grant_type: 'authorization_code',
@@ -187,7 +172,7 @@ export async function siteAck({ req, env, daCtx }) {
 
   const accessToken = String(tokens.access_token).replace(/[^a-zA-Z0-9\-_.=]/g, '');
   const cookies = [
-    buildCookie('auth_token', accessToken, { sameSite: 'Lax', maxAge: authMaxAge(tokens) }),
+    buildCookie('auth_token', accessToken, { sameSite: 'Lax', maxAge: AUTH_MAX_AGE }),
     nonceCookie('', 0),
   ];
 

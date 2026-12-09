@@ -192,7 +192,7 @@ describe('login', () => {
 
     it('runs the whole login on stage hosts against stage IMS', async () => {
       stubFetch([
-        ['https://ims-na1-stg1.adobelogin.com/ims/token/v3', () => json({ access_token: 'a.b.c', expires_in: '3600000' })],
+        ['https://ims-na1-stg1.adobelogin.com/ims/token/v3', () => json({ access_token: 'a.b.c', expires_in: 3599 })],
         ['https://api.aem.live/', () => json({})],
       ]);
 
@@ -228,7 +228,7 @@ describe('login', () => {
   });
 
   describe('siteAck', () => {
-    const imsTokens = () => json({ access_token: 'a.b.c', expires_in: '3600000', token_type: 'bearer' });
+    const imsTokens = () => json({ access_token: 'a.b.c', expires_in: 3599, token_type: 'bearer' });
 
     it('redeems the code with the PKCE verifier and sets first-party cookies', async () => {
       stubFetch([
@@ -255,7 +255,7 @@ describe('login', () => {
       assert.deepStrictEqual(JSON.parse(calls[1].init.body), { org: 'org', site: 'site', accessToken: 'a.b.c' });
 
       const [auth, clearNonce, site] = res.headers.getSetCookie();
-      assert.strictEqual(auth, 'auth_token=a.b.c; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=3600');
+      assert.strictEqual(auth, 'auth_token=a.b.c; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=84600');
       assert.match(clearNonce, /^login_nonce=; .*Max-Age=0/);
       assert.match(site, /^site_token=st; Secure; Path=\/; HttpOnly; SameSite=Lax; Max-Age=\d+$/);
     });
@@ -349,20 +349,6 @@ describe('login', () => {
       const set = res.headers.getSetCookie();
       assert.strictEqual(set.length, 2);
       assert.ok(set[0].startsWith('auth_token='));
-    });
-
-    it('takes the cookie lifetime from the token claims when expires_in is missing', async () => {
-      const claims = Buffer.from(JSON.stringify({ created_at: String(Date.now()), expires_in: '7200000' })).toString('base64url');
-      stubFetch([
-        ['https://ims.example/', () => json({ access_token: `h.${claims}.s` })],
-        ['https://api.aem.live/', () => json({})],
-      ]);
-      const { state, nonce } = await start();
-
-      const res = await ack({ state, nonce });
-
-      const maxAge = Number(res.headers.getSetCookie()[0].match(/Max-Age=(\d+)/)[1]);
-      assert.ok(maxAge > 7190 && maxAge <= 7200, String(maxAge));
     });
   });
 });
