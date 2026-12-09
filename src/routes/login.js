@@ -185,7 +185,14 @@ export async function siteAck({ req, env, daCtx }) {
 
   const { org, site } = daCtx;
   const siteTokenData = await exchangeSiteToken(env, org, site, accessToken);
-  if (siteTokenData) cookies.push(siteTokenCookie(siteTokenData, { sameSite: 'Lax' }));
+  if (siteTokenData) {
+    cookies.push(siteTokenCookie(siteTokenData, { sameSite: 'Lax' }));
+  } else {
+    cookies.push(
+      buildCookie('site_token', '', { sameSite: 'Lax', maxAge: 0 }),
+      buildCookie('site_token', '', { maxAge: 0 }),
+    );
+  }
 
   return redirect(`${url.origin}${path}`, cookies);
 }

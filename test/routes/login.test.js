@@ -275,7 +275,10 @@ describe('login', () => {
       ]);
       const { nonce, state, authorize } = await start();
 
-      const res = await ack({ state, nonce });
+      const res = await ack({
+        state,
+        cookies: `auth_token=old.auth; site_token=old.site; ${await nonceCookieOf(nonce)}`,
+      });
 
       assert.strictEqual(res.status, 302);
       assert.strictEqual(res.headers.get('Location'), `https://${SITE}/docs/page?x=1`);
@@ -297,6 +300,8 @@ describe('login', () => {
       assert.ok(clearNonce.startsWith(`${(await nonceCookieOf(nonce)).split('=')[0]}=; `));
       assert.match(clearNonce, /Max-Age=0/);
       assert.match(site, /^site_token=st; Secure; Path=\/; HttpOnly; SameSite=Lax; Max-Age=\d+$/);
+      assert.doesNotMatch(site, /Max-Age=0(?:;|$)/);
+      assert.strictEqual(res.headers.getSetCookie().filter((c) => c.startsWith('site_token=')).length, 1);
     });
 
     it('sends the client secret when one is configured', async () => {
@@ -397,27 +402,61 @@ describe('login', () => {
 
       let res;
       try {
-        res = await ack({ state, nonce });
+        res = await ack({
+          state,
+          cookies: `auth_token=old.auth; site_token=old.site; ${await nonceCookieOf(nonce)}`,
+        });
       } finally {
         console.warn = saved;
       }
 
       assert.strictEqual(res.status, 502);
       assert.ok(!res.headers.getSetCookie().some((c) => c.startsWith('auth_token=')));
+      assert.ok(!res.headers.getSetCookie().some((c) => c.startsWith('site_token=')));
+      assert.strictEqual(res.headers.getSetCookie().length, 1);
+      assert.ok(nonceSetCookie(res).startsWith(`${(await nonceCookieOf(nonce)).split('=')[0]}=; `));
+      assert.match(nonceSetCookie(res), /Max-Age=0/);
     });
 
-    it('keeps the auth cookie when the site needs no site token', async () => {
-      stubFetch([
-        ['https://ims.example/', imsTokens],
-        ['https://api.aem.live/', () => json({})],
-      ]);
-      const { state, nonce } = await start();
+    [
+      ['needs no site token', () => json({})],
+      ['refuses the exchange', () => json({}, 403)],
+      ['cannot be reached', () => { throw new TypeError('fetch failed'); }],
+    ].forEach(([scenario, exchange]) => {
+      it(`clears stale site cookies and keeps the new auth cookie when the site ${scenario}`, async () => {
+        stubFetch([
+          ['https://ims.example/', imsTokens],
+          ['https://api.aem.live/', exchange],
+        ]);
+        const { state, nonce } = await start();
+        const savedWarn = console.warn;
+        const savedError = console.error;
+        console.warn = () => {};
+        console.error = () => {};
 
-      const res = await ack({ state, nonce });
+        let res;
+        try {
+          res = await ack({
+            state,
+            cookies: `auth_token=old.auth; site_token=old.site; ${await nonceCookieOf(nonce)}`,
+          });
+        } finally {
+          console.warn = savedWarn;
+          console.error = savedError;
+        }
 
-      const set = res.headers.getSetCookie();
-      assert.strictEqual(set.length, 2);
-      assert.ok(set[0].startsWith('auth_token='));
+        assert.strictEqual(res.status, 302);
+        assert.strictEqual(res.headers.get('Location'), `https://${SITE}/docs/page?x=1`);
+        const set = res.headers.getSetCookie();
+        assert.strictEqual(set[0], 'auth_token=a.b.c; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=84600');
+        assert.ok(nonceSetCookie(res).startsWith(`${(await nonceCookieOf(nonce)).split('=')[0]}=; `));
+        assert.match(nonceSetCookie(res), /Max-Age=0/);
+        assert.deepStrictEqual(set.filter((c) => c.startsWith('site_token=')), [
+          'site_token=; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
+          'site_token=; Secure; Path=/; HttpOnly; SameSite=None; Partitioned; Max-Age=0',
+        ]);
+        assert.strictEqual(set.length, 4);
+      });
     });
   });
 });
