@@ -12,6 +12,8 @@
 import { daResp, get401 } from '../responses/index.js';
 import { isTrustedOrigin } from '../utils/constants.js';
 
+const COOKIE_ATTRIBUTES = 'Secure; Path=/; HttpOnly; SameSite=None; Partitioned';
+
 async function exchangeSiteToken(env, org, site, accessToken) {
   try {
     const response = await fetch(new URL('/auth/adobe/exchange', env.AEM_API), {
@@ -64,7 +66,10 @@ export async function getCookie({ req, env, daCtx }) {
 
       const respHeaders = new Headers();
       respHeaders.append('Content-Type', 'text/plain');
-      respHeaders.append('Set-Cookie', `auth_token=${cookieValue}; Secure; Path=/; HttpOnly; SameSite=None; Partitioned; Max-Age=84600`);
+      respHeaders.append('Set-Cookie', `__Host-auth_token=${cookieValue}; ${COOKIE_ATTRIBUTES}; Max-Age=84600`);
+      // These expirations clear only this host's own old cookies.
+      respHeaders.append('Set-Cookie', `auth_token=; Max-Age=0; ${COOKIE_ATTRIBUTES}`);
+      respHeaders.append('Set-Cookie', `site_token=; Max-Age=0; ${COOKIE_ATTRIBUTES}`);
 
       // Try to exchange for site token
       if (org && site && !daCtx.siteToken) {
@@ -73,7 +78,7 @@ export async function getCookie({ req, env, daCtx }) {
           // Calculate Max-Age based on token expiry time (siteTokenExpiry is in milliseconds)
           const now = Date.now();
           const maxAge = Math.floor((siteTokenData.siteTokenExpiry - now) / 1000);
-          respHeaders.append('Set-Cookie', `site_token=${siteTokenData.siteToken}; Secure; Path=/; HttpOnly; SameSite=None; Partitioned; Max-Age=${maxAge}`);
+          respHeaders.append('Set-Cookie', `__Host-site_token=${siteTokenData.siteToken}; ${COOKIE_ATTRIBUTES}; Max-Age=${maxAge}`);
         }
       }
 

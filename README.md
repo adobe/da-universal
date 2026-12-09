@@ -3,6 +3,10 @@
 Document Authoring is a research project and which works nicely with Universal Editor.
 Implemented as a worker that prepares the stored CMS page for UE, injects the corresponding scripts and provides a reverse proxy for Edge Delivery Services assets.
 
+## Authentication cookies
+
+The `/gimme_cookie` route stores the author token in `__Host-auth_token` and, when needed, the site token in `__Host-site_token`; the names `auth_token` and `site_token` are no longer read.
+
 ## Quick edit
 
 Requests with `?quick-edit` load

@@ -40,17 +40,30 @@ function getRefSiteOrgPath(hostname, pathname) {
   };
 }
 
+function getCookieValue(req, name) {
+  const cookies = req.headers.get('Cookie');
+  if (!cookies) return undefined;
+
+  let value;
+  for (const cookie of cookies.split(';')) {
+    const part = cookie.replace(/^[ \t]+|[ \t]+$/g, '');
+    const separator = part.indexOf('=');
+    if (separator !== -1 && part.slice(0, separator) === name) {
+      if (value !== undefined) return undefined;
+      value = part.slice(separator + 1);
+    }
+  }
+  return value;
+}
+
 function getAuthToken(req) {
   if (req.headers.get('Authorization')) {
     return req.headers.get('Authorization');
   }
 
-  const cookies = req.headers.get('Cookie');
-  if (cookies) {
-    const authTokenMatch = cookies.match(/auth_token=([^;]+)/);
-    if (authTokenMatch && authTokenMatch[1]) {
-      return `Bearer ${authTokenMatch[1]}`;
-    }
+  const authToken = getCookieValue(req, '__Host-auth_token');
+  if (authToken) {
+    return `Bearer ${authToken}`;
   }
   return undefined;
 }
@@ -61,12 +74,9 @@ function getSiteToken(req) {
     return siteTokenHeader;
   }
 
-  const cookies = req.headers.get('Cookie');
-  if (cookies) {
-    const siteTokenMatch = cookies.match(/site_token=([^;]+)/);
-    if (siteTokenMatch && siteTokenMatch[1]) {
-      return `token ${siteTokenMatch[1]}`;
-    }
+  const siteToken = getCookieValue(req, '__Host-site_token');
+  if (siteToken) {
+    return `token ${siteToken}`;
   }
   return undefined;
 }

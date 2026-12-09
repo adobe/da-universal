@@ -81,26 +81,31 @@ describe('getCookie', () => {
   });
 
   describe('what it sets', () => {
-    it('sets the auth cookie for a site that needs no site token', async () => {
+    it('sets the host auth cookie and expires the old cookies', async () => {
       stubFetch(noAuthNeeded);
 
       const res = await getCookie({ req: req(), env, daCtx: daCtx() });
 
       assert.strictEqual(res.status, 200);
       const set = cookies(res);
-      assert.strictEqual(set.length, 1);
-      assert.ok(set[0].startsWith('auth_token=thetoken;'));
+      assert.strictEqual(set.length, 3);
+      assert.ok(set.includes('__Host-auth_token=thetoken; Secure; Path=/; HttpOnly; SameSite=None; Partitioned; Max-Age=84600'));
+      assert.ok(set.includes('auth_token=; Max-Age=0; Secure; Path=/; HttpOnly; SameSite=None; Partitioned'));
+      assert.ok(set.includes('site_token=; Max-Age=0; Secure; Path=/; HttpOnly; SameSite=None; Partitioned'));
     });
 
-    it('adds the site token for a site behind helix authentication', async () => {
+    it('adds the host site token and expires the old site cookie', async () => {
       stubFetch(mints);
 
       const res = await getCookie({ req: req(), env, daCtx: daCtx() });
 
       const set = cookies(res);
-      assert.strictEqual(set.length, 2);
-      assert.ok(set[1].startsWith('site_token=sitetok;'));
-      assert.match(set[1], /Max-Age=\d+/);
+      assert.strictEqual(set.length, 4);
+      assert.match(
+        set.find((value) => value.startsWith('__Host-site_token=')),
+        /^__Host-site_token=sitetok; Secure; Path=\/; HttpOnly; SameSite=None; Partitioned; Max-Age=\d+$/,
+      );
+      assert.ok(set.includes('site_token=; Max-Age=0; Secure; Path=/; HttpOnly; SameSite=None; Partitioned'));
     });
 
     // the author is signed in either way, so a refused exchange keeps the auth cookie
@@ -109,7 +114,9 @@ describe('getCookie', () => {
 
       const res = await getCookie({ req: req(), env, daCtx: daCtx() });
 
-      assert.strictEqual(cookies(res).length, 1);
+      const set = cookies(res);
+      assert.strictEqual(set.length, 3);
+      assert.ok(set.includes('__Host-auth_token=thetoken; Secure; Path=/; HttpOnly; SameSite=None; Partitioned; Max-Age=84600'));
     });
 
     it('keeps the auth cookie when the exchange cannot be reached', async () => {
@@ -120,7 +127,9 @@ describe('getCookie', () => {
       const res = await getCookie({ req: req(), env, daCtx: daCtx() });
 
       assert.strictEqual(res.status, 200);
-      assert.strictEqual(cookies(res).length, 1);
+      const set = cookies(res);
+      assert.strictEqual(set.length, 3);
+      assert.ok(set.includes('__Host-auth_token=thetoken; Secure; Path=/; HttpOnly; SameSite=None; Partitioned; Max-Age=84600'));
     });
 
     // a public site and a refused exchange both end with no site token, so only the log tells

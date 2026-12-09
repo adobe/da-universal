@@ -259,6 +259,117 @@ describe('DA context', () => {
     });
   });
 
+  describe('authToken', () => {
+    [
+      {
+        name: 'reads __Host-auth_token by its exact name',
+        cookie: '__Host-auth_token=a',
+        expected: 'Bearer a',
+      },
+      {
+        name: 'ignores the old auth_token name',
+        cookie: 'auth_token=x',
+        expected: undefined,
+      },
+      {
+        name: 'reads __Host-auth_token after the old name',
+        cookie: 'auth_token=x; __Host-auth_token=a',
+        expected: 'Bearer a',
+      },
+      {
+        name: 'reads __Host-auth_token before the old name',
+        cookie: '__Host-auth_token=a; auth_token=x',
+        expected: 'Bearer a',
+      },
+      {
+        name: 'ignores a name ending in __Host-auth_token',
+        cookie: 'x__Host-auth_token=x',
+        expected: undefined,
+      },
+      {
+        name: 'matches __Host-auth_token case-sensitively',
+        cookie: '__host-auth_token=x',
+        expected: undefined,
+      },
+      {
+        name: 'keeps equals signs in the __Host-auth_token value',
+        cookie: '__Host-auth_token=a=b=c',
+        expected: 'Bearer a=b=c',
+      },
+      {
+        name: 'ignores __Host-auth_token prefixed by a non-breaking space',
+        cookie: '\u00a0__Host-auth_token=evil; __Host-auth_token=real',
+        expected: 'Bearer real',
+      },
+      {
+        name: 'ignores __Host-auth_token prefixed by a byte order mark',
+        cookie: '\ufeff__Host-auth_token=evil; __Host-auth_token=real',
+        expected: 'Bearer real',
+        raw: true,
+      },
+      {
+        name: 'ignores __Host-auth_token prefixed by an ideographic space',
+        cookie: '\u3000__Host-auth_token=evil; __Host-auth_token=real',
+        expected: 'Bearer real',
+        raw: true,
+      },
+      {
+        name: 'ignores __Host-auth_token suffixed by a non-breaking space',
+        cookie: '__Host-auth_token\u00a0=evil; __Host-auth_token=real',
+        expected: 'Bearer real',
+      },
+      {
+        name: 'ignores a lone __Host-auth_token prefixed by a non-breaking space',
+        cookie: '\u00a0__Host-auth_token=evil',
+        expected: undefined,
+      },
+      {
+        name: 'trims spaces and tabs around __Host-auth_token',
+        cookie: 'other=x;\t   __Host-auth_token=real   \t; another=y',
+        expected: 'Bearer real',
+      },
+      {
+        name: 'rejects adjacent duplicate __Host-auth_token cookies',
+        cookie: '__Host-auth_token=a; __Host-auth_token=b',
+        expected: undefined,
+      },
+      {
+        name: 'rejects separated duplicate __Host-auth_token cookies',
+        cookie: '__Host-auth_token=a; other=x; __Host-auth_token=b',
+        expected: undefined,
+      },
+    ].forEach(({
+      name, cookie, expected, raw,
+    }) => {
+      it(name, () => {
+        const url = 'https://main--site--org.ue.da.live/folder/content';
+        const req = raw
+          ? {
+            url,
+            headers: { get: (header) => (header === 'Cookie' ? cookie : undefined) },
+          }
+          : new Request(url, { headers: { Cookie: cookie } });
+
+        daCtx = getDaCtx(req);
+
+        assert.strictEqual(daCtx.authToken, expected);
+      });
+    });
+
+    it('prefers the Authorization header over __Host-auth_token', () => {
+      const req = new Request('https://main--site--org.ue.da.live/folder/content', {
+        headers: {
+          Authorization: 'Bearer from-header',
+          Cookie: '__Host-auth_token=from-cookie',
+        },
+      });
+
+      daCtx = getDaCtx(req);
+
+      assert.strictEqual(daCtx.authToken, 'Bearer from-header');
+    });
+  });
+
   describe('siteToken', () => {
     it('should return header value as-is when x-site-token header is present', () => {
       const req = new Request('https://main--site--org.ue.da.live/folder/content', {
@@ -268,19 +379,69 @@ describe('DA context', () => {
       assert.strictEqual(daCtx.siteToken, 'token abc123');
     });
 
-    it('should prepend token to cookie value when falling back to cookie', () => {
-      const req = new Request('https://main--site--org.ue.da.live/folder/content', {
-        headers: { Cookie: 'site_token=abc123' },
+    [
+      {
+        name: 'reads __Host-site_token by its exact name',
+        cookie: '__Host-site_token=a',
+        expected: 'token a',
+      },
+      {
+        name: 'ignores the old site_token name',
+        cookie: 'site_token=x',
+        expected: undefined,
+      },
+      {
+        name: 'reads __Host-site_token after the old name',
+        cookie: 'site_token=x; __Host-site_token=a',
+        expected: 'token a',
+      },
+      {
+        name: 'reads __Host-site_token before the old name',
+        cookie: '__Host-site_token=a; site_token=x',
+        expected: 'token a',
+      },
+      {
+        name: 'ignores a name ending in __Host-site_token',
+        cookie: 'x__Host-site_token=x',
+        expected: undefined,
+      },
+      {
+        name: 'matches __Host-site_token case-sensitively',
+        cookie: '__host-site_token=x',
+        expected: undefined,
+      },
+      {
+        name: 'keeps equals signs in the __Host-site_token value',
+        cookie: '__Host-site_token=a=b=c',
+        expected: 'token a=b=c',
+      },
+      {
+        name: 'rejects adjacent duplicate __Host-site_token cookies',
+        cookie: '__Host-site_token=a; __Host-site_token=b',
+        expected: undefined,
+      },
+      {
+        name: 'rejects separated duplicate __Host-site_token cookies',
+        cookie: '__Host-site_token=a; other=x; __Host-site_token=b',
+        expected: undefined,
+      },
+    ].forEach(({ name, cookie, expected }) => {
+      it(name, () => {
+        const req = new Request('https://main--site--org.ue.da.live/folder/content', {
+          headers: { Cookie: cookie },
+        });
+
+        daCtx = getDaCtx(req);
+
+        assert.strictEqual(daCtx.siteToken, expected);
       });
-      daCtx = getDaCtx(req);
-      assert.strictEqual(daCtx.siteToken, 'token abc123');
     });
 
     it('should prefer header over cookie', () => {
       const req = new Request('https://main--site--org.ue.da.live/folder/content', {
         headers: {
           'x-site-token': 'token from-header',
-          Cookie: 'site_token=from-cookie',
+          Cookie: '__Host-site_token=from-cookie',
         },
       });
       daCtx = getDaCtx(req);
