@@ -43,7 +43,7 @@ without the editor iframe that `/gimme_cookie` needs.
    authorization code flow with PKCE (S256).
    The `state` is `base64url(json).base64url(HMAC-SHA-256)`, signed with `LOGIN_STATE_SIGN_SECRET`.
    It holds the site host, the return path, a SHA-256 hash of the nonce, and an expiry.
-2. IMS only accepts fixed redirect URIs, so it calls back to `https://login.preview.da.live/.login/ack`.
+2. IMS only accepts fixed redirect URIs, so it calls back to the relay, `https://login.preview.da.live/.login/ack`.
    That host verifies the state signature and that the host is a `ref--site--org` preview host. It then
    redirects the code, unexchanged, with the state to the site's `/.login/ack`.
 3. The site's `/.login/ack` verifies the state again and checks that it was started on this host. It also
@@ -55,8 +55,15 @@ without the editor iframe that `/gimme_cookie` needs.
    redirects to the return path.
 
 Configuration: `IMS_HOST`, `IMS_CLIENT_ID`, `IMS_SCOPE`, `LOGIN_HOST` and `LOGIN_SITE_SUFFIX` vars, plus the
-`LOGIN_STATE_SIGN_SECRET` secret. `IMS_CLIENT_SECRET` is optional and is sent only when set. Without these
-vars the `/.login` routes are off, which is the case in the dev and stage environments.
+`LOGIN_STATE_SIGN_SECRET` secret, set separately for each environment. `IMS_CLIENT_SECRET` is optional and is
+sent only when set. Without these vars the `/.login` routes are off, which is the case in dev.
+
+| Env | Sites | Relay | IMS |
+|-----|-------|-------|-----|
+| prod | `*.preview.da.live` | `login.preview.da.live` | `ims-na1.adobelogin.com` |
+| stage | `*.stage-preview.da.live` | `login.stage-preview.da.live` | `ims-na1-stg1.adobelogin.com` |
+
+The relay URL `https://<relay>/.login/ack` must be registered as a redirect URI for the client on that IMS.
 
 ## Developing locally
 

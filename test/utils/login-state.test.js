@@ -100,4 +100,12 @@ describe('isLoginSiteHost', () => {
       'main--site--org.ue.da.live',
     ].forEach((h) => assert.strictEqual(isLoginSiteHost(h, suffix), false, h));
   });
+
+  it('keeps stage and prod hosts apart', () => {
+    const stage = '.stage-preview.da.live';
+    assert.ok(isLoginSiteHost('main--site--org.stage-preview.da.live', stage));
+    assert.strictEqual(isLoginSiteHost('main--site--org.stage-preview.da.live', suffix), false);
+    assert.strictEqual(isLoginSiteHost('main--site--org.preview.da.live', stage), false);
+    assert.strictEqual(isLoginSiteHost('login.stage-preview.da.live', stage), false);
+  });
 });

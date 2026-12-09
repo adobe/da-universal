@@ -180,6 +180,53 @@ describe('login', () => {
     });
   });
 
+  describe('stage', () => {
+    const STAGE_SITE = 'main--site--org.stage-preview.da.live';
+    const stageEnv = {
+      ...env,
+      IMS_HOST: 'https://ims-na1-stg1.adobelogin.com',
+      LOGIN_HOST: 'login.stage-preview.da.live',
+      LOGIN_SITE_SUFFIX: '.stage-preview.da.live',
+      LOGIN_STATE_SIGN_SECRET: 'stage-secret',
+    };
+
+    it('runs the whole login on stage hosts against stage IMS', async () => {
+      stubFetch([
+        ['https://ims-na1-stg1.adobelogin.com/ims/token/v3', () => json({ access_token: 'a.b.c', expires_in: '3600000' })],
+        ['https://api.aem.live/', () => json({})],
+      ]);
+
+      const started = await startLogin({ req: new Request(`https://${STAGE_SITE}/.login?path=/p`), env: stageEnv });
+      const authorize = new URL(started.headers.get('Location'));
+      assert.strictEqual(authorize.origin, 'https://ims-na1-stg1.adobelogin.com');
+      assert.strictEqual(authorize.searchParams.get('redirect_uri'), 'https://login.stage-preview.da.live/.login/ack');
+      const state = authorize.searchParams.get('state');
+
+      const relayed = await relayAck({
+        req: new Request(`https://login.stage-preview.da.live/.login/ack?code=c&state=${encodeURIComponent(state)}`),
+        env: stageEnv,
+      });
+      const back = new URL(relayed.headers.get('Location'));
+      assert.strictEqual(back.hostname, STAGE_SITE);
+
+      const req = new Request(back, { headers: { Cookie: `login_nonce=${nonceFrom(started)}` } });
+      const done = await siteAck({ req, env: stageEnv, daCtx: getDaCtx(req) });
+      assert.strictEqual(done.headers.get('Location'), `https://${STAGE_SITE}/p`);
+      assert.ok(done.headers.getSetCookie()[0].startsWith('auth_token=a.b.c;'));
+    });
+
+    it('refuses a prod state on the stage relay', async () => {
+      const { state } = await start();
+
+      const res = await relayAck({
+        req: new Request(`https://login.stage-preview.da.live/.login/ack?code=c&state=${encodeURIComponent(state)}`),
+        env: stageEnv,
+      });
+
+      assert.strictEqual(res.status, 400);
+    });
+  });
+
   describe('siteAck', () => {
     const imsTokens = () => json({ access_token: 'a.b.c', expires_in: '3600000', token_type: 'bearer' });
 
