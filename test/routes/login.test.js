@@ -13,7 +13,9 @@
 /* eslint-env mocha */
 import assert from 'assert';
 
-const { startLogin, relayAck, siteAck } = await import('../../src/routes/login.js');
+const {
+  startLogin, relayAck, siteAck, logout,
+} = await import('../../src/routes/login.js');
 const { signState, hashNonce, pkceChallenge } = await import('../../src/utils/login-state.js');
 const { getDaCtx } = await import('../../src/utils/daCtx.js');
 
@@ -180,6 +182,38 @@ describe('login', () => {
       });
 
       assert.strictEqual(res.status, 400);
+    });
+  });
+
+  describe('logout', () => {
+    const signOut = (path) => logout({
+      req: new Request(`https://${SITE}/.logout${path === undefined ? '' : `?path=${encodeURIComponent(path)}`}`),
+      env,
+    });
+
+    it('expires the login cookies and the partitioned gimme_cookie ones', async () => {
+      const res = await signOut('/docs/page');
+
+      assert.strictEqual(res.status, 302);
+      assert.strictEqual(res.headers.get('Location'), `https://${SITE}/docs/page`);
+      assert.strictEqual(res.headers.get('Cache-Control'), 'no-store');
+      assert.deepStrictEqual(res.headers.getSetCookie(), [
+        'auth_token=; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
+        'auth_token=; Secure; Path=/; HttpOnly; SameSite=None; Partitioned; Max-Age=0',
+        'site_token=; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
+        'site_token=; Secure; Path=/; HttpOnly; SameSite=None; Partitioned; Max-Age=0',
+      ]);
+    });
+
+    it('returns to the site root when the path is missing or leaves the site', async () => {
+      assert.strictEqual((await signOut()).headers.get('Location'), `https://${SITE}/`);
+      assert.strictEqual((await signOut('//evil.example')).headers.get('Location'), `https://${SITE}/`);
+    });
+
+    it('is not offered on hosts outside the login suffix', async () => {
+      const res = await logout({ req: new Request('https://main--site--org.ue.da.live/.logout'), env });
+      assert.strictEqual(res.status, 404);
+      assert.deepStrictEqual(res.headers.getSetCookie(), []);
     });
   });
 

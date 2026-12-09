@@ -118,6 +118,7 @@ describe('GET handler', () => {
           startLogin: route('startLogin'),
           relayAck: route('relayAck'),
           siteAck: route('siteAck'),
+          logout: route('logout'),
         },
       })).default;
     });
@@ -147,6 +148,16 @@ describe('GET handler', () => {
 
     it('leaves /.login to the site when login is not configured', async () => {
       await get('https://main--site--org.preview.da.live/.login', {});
+      assert.strictEqual(called, 'daSourceGet');
+    });
+
+    it('signs out on a site', async () => {
+      await get('https://main--site--org.preview.da.live/.logout?path=/x');
+      assert.strictEqual(called, 'logout');
+    });
+
+    it('leaves /.logout to the site when login is not configured', async () => {
+      await get('https://main--site--org.preview.da.live/.logout', {});
       assert.strictEqual(called, 'daSourceGet');
     });
   });

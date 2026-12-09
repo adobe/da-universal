@@ -17,6 +17,7 @@ import {
 
 export const LOGIN_PATH = '/.login';
 export const LOGIN_ACK_PATH = '/.login/ack';
+export const LOGOUT_PATH = '/.logout';
 // same lifetime as the cookie gimme_cookie sets
 const AUTH_MAX_AGE = 84600;
 
@@ -187,4 +188,21 @@ export async function siteAck({ req, env, daCtx }) {
   if (siteTokenData) cookies.push(siteTokenCookie(siteTokenData, { sameSite: 'Lax' }));
 
   return redirect(`${url.origin}${path}`, cookies);
+}
+
+/**
+ * GET site/.logout?path=/x — expires the auth cookies and returns to the site.
+ */
+export function logout({ req, env }) {
+  const url = new URL(req.url);
+  if (!isLoginSiteHost(url.hostname, env.LOGIN_SITE_SUFFIX)) {
+    return new Response(null, { status: 404 });
+  }
+
+  // both the /.login cookies and the partitioned ones gimme_cookie sets, which this host also sees
+  const cookies = ['auth_token', 'site_token'].flatMap((name) => [
+    buildCookie(name, '', { sameSite: 'Lax', maxAge: 0 }),
+    buildCookie(name, '', { maxAge: 0 }),
+  ]);
+  return redirect(`${url.origin}${safePath(url.searchParams.get('path'))}`, cookies);
 }
