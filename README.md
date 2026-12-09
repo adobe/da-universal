@@ -54,6 +54,14 @@ without the editor iframe that `/gimme_cookie` needs.
    Like `/gimme_cookie`, it then exchanges the IMS token for a site token. It sets
    `auth_token` and `site_token` as `HttpOnly; Secure; SameSite=Lax` (not partitioned) and
    redirects to the return path.
+   `auth_token` lasts 84600 seconds, like the one `/gimme_cookie` sets; `site_token` lasts until the
+   site token expires.
+
+`GET /.logout?path=/page` on the site expires `auth_token` and `site_token`, both the `/.login` cookies
+and the partitioned ones `/gimme_cookie` sets, and redirects to the return path.
+
+A site can hold both the partitioned `/gimme_cookie` cookie and the `/.login` one. The worker reads the
+last `auth_token` and `site_token` the browser sends, which is the newest.
 
 Configuration: `IMS_HOST`, `IMS_CLIENT_ID`, `IMS_SCOPE`, `LOGIN_HOST` and `LOGIN_SITE_SUFFIX` vars, plus the
 `LOGIN_STATE_SIGN_SECRET` secret, set separately for each environment. `IMS_CLIENT_SECRET` is optional and is
