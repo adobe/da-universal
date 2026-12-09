@@ -688,3 +688,67 @@ describe('HEAD handler resource reads', () => {
     assert.match(res.headers.get('x-error'), /preview host failed/);
   });
 });
+
+describe('HEAD handler and the creator forward', () => {
+  let headHandler;
+  let seen;
+
+  beforeEach(async () => {
+    seen = { store: 0, proxy: 0, fetched: 0 };
+    globalThis.fetch = async () => {
+      seen.fetched += 1;
+      return new Response(null, { status: 200 });
+    };
+    headHandler = (await esmock('../../src/handlers/head.js', {
+      '../../src/routes/da-admin.js': {
+        daSourceHead: async () => {
+          seen.store += 1;
+          return new Response(null, { status: 200 });
+        },
+      },
+      '../../src/routes/aem-proxy.js': {
+        handleAEMProxyRequest: async () => {
+          seen.proxy += 1;
+          return new Response(null, { status: 200 });
+        },
+      },
+    })).default;
+  });
+
+  afterEach(() => {
+    delete globalThis.fetch;
+  });
+
+  const head = (url, env) => {
+    const req = new Request(url, { method: 'HEAD', headers: { Authorization: 'Bearer t' } });
+    return headHandler({ req, env, daCtx: getDaCtx(req) });
+  };
+
+  [
+    ['a hosted address', 'https://main--site--org.ue.da.live'],
+    ['localhost', 'https://localhost:4712/org/site'],
+  ].forEach(([where, base]) => {
+    [
+      ['/.creator/llm/overlay.js', { store: 0, proxy: 1 }],
+      ['/.creator/llm/api/page', { store: 1, proxy: 0 }],
+      ['/.creator/llm/sheet.json', { store: 1, proxy: 1 }],
+    ].forEach(([path, asked]) => {
+      it(`answers HEAD ${path} with 405 and no body, and asks nothing, on ${where}`, async () => {
+        const res = await head(`${base}${path}`, { CREATOR_LLM: 'http://localhost:4330' });
+
+        assert.strictEqual(res.status, 405);
+        assert.strictEqual(res.headers.get('Allow'), 'GET, POST');
+        assert.strictEqual(await res.text(), '');
+        assert.deepStrictEqual(seen, { store: 0, proxy: 0, fetched: 0 });
+      });
+
+      // what the handler did with these before the creator, read off the code before it
+      it(`answers HEAD ${path} as before without the setting, and does not ask the service, on ${where}`, async () => {
+        const res = await head(`${base}${path}`, {});
+
+        assert.strictEqual(res.status, 200);
+        assert.deepStrictEqual(seen, { ...asked, fetched: 0 });
+      });
+    });
+  });
+});

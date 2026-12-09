@@ -1,0 +1,136 @@
+/*
+ * Copyright 2026 Adobe. All rights reserved.
+ * This file is licensed to you under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License. You may obtain a copy
+ * of the License at http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under
+ * the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
+ * OF ANY KIND, either express or implied. See the License for the specific language
+ * governing permissions and limitations under the License.
+ */
+
+import { select } from 'hast-util-select';
+import { h } from 'hastscript';
+
+/** The path, after `/{org}/{site}` on localhost, under which the creator's service is reached. */
+export const CREATOR_API_PATH = '/.creator/llm';
+
+/**
+ * Reads the creator's service from the `CREATOR_LLM` setting. A setting is not used when it is not
+ * an http: or https: address, or when building the forward's address would drop a part of it
+ * without a word: a query, a fragment, a user name or a password.
+ * @param {object} env
+ * @returns {{ service?: URL, unusable?: string }} the service; or, for a setting that is there but
+ * not used, why, without repeating the setting; neither when it is not set
+ */
+export function readCreatorSetting(env) {
+  if (!env?.CREATOR_LLM) return {};
+  let url;
+  try {
+    url = new URL(env.CREATOR_LLM);
+  } catch (e) {
+    if (!(e instanceof TypeError)) throw e;
+    return { unusable: 'is not an address' };
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return { unusable: 'is not an http: or https: address' };
+  }
+  if (url.username || url.password) return { unusable: 'has a user name or a password' };
+  // an empty query or fragment reads as '' from `search` and `hash`, but stays in the address;
+  // a ? after the # belongs to the fragment
+  if (url.href.split('#')[0].includes('?')) return { unusable: 'has a query' };
+  if (url.href.includes('#')) return { unusable: 'has a fragment' };
+  return { service: url };
+}
+
+/**
+ * @param {object} env
+ * @returns {URL | undefined} the service, or undefined when the setting is not set or not usable
+ */
+export function getCreatorService(env) {
+  return readCreatorSetting(env).service;
+}
+
+/**
+ * The absolute address of the forward for this page.
+ * @param {URL} requestUrl
+ * @param {object} daCtx
+ * @returns {string}
+ */
+export function getCreatorApiBase(requestUrl, daCtx) {
+  const prefix = daCtx.orgSiteInPath ? `/${daCtx.org}/${daCtx.site}` : '';
+  return `${requestUrl.origin}${prefix}${CREATOR_API_PATH}`;
+}
+
+/**
+ * The page's address on the site's preview host, which is how the overlay names the page. It is
+ * the document that was read, so it is lower-case as the store reads it, and an index is its
+ * folder.
+ * @param {object} daCtx daCtx.sourcePath is that document's path, with `.html`
+ * @param {object} aemCtx
+ * @returns {string}
+ */
+export function getCreatorPageUrl(daCtx, aemCtx) {
+  const page = daCtx.sourcePath.replace(/\.html$/, '').replace(/\/index$/, '/');
+  return `${aemCtx.previewUrl}${page}`;
+}
+
+// gives a link to another page of the same origin the `creator` parameter before the browser
+// follows it. One listener on the document, in the capture phase, also covers the links that the
+// site's scripts add later. A link that only moves to a fragment of this page is left alone.
+const KEEP_MODE_ON_LINKS = `document.addEventListener('click', (event) => {
+  const link = event.target?.closest?.('a[href], area[href]');
+  if (!link) return;
+  let url;
+  try {
+    url = new URL(link.getAttribute('href'), document.baseURI);
+  } catch (e) {
+    return;
+  }
+  if (url.origin !== location.origin || url.protocol !== location.protocol) return;
+  const page = (href) => href.split('#')[0];
+  if (url.href.includes('#') && page(url.href) === page(location.href)) return;
+  if (url.searchParams.has('creator')) return;
+  url.search = url.search ? url.search + '&creator' : '?creator';
+  link.setAttribute('href', url.href);
+}, true);`;
+
+// JSON.stringify keeps quotes and backslashes inside the string; escaping `<`, `>` and `&` keeps
+// `</script>` and `<!--` from ending or re-entering the element, and the line separators keep
+// older engines from ending the literal
+const SCRIPT_UNSAFE = {
+  '<': '\\u003c',
+  '>': '\\u003e',
+  '&': '\\u0026',
+  '\u2028': '\\u2028',
+  '\u2029': '\\u2029',
+};
+
+function toScriptString(value) {
+  return JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, (c) => SCRIPT_UNSAFE[c]);
+}
+
+function inlineScript(pageUrl) {
+  return `window.__SL_PAGE_URL = ${toScriptString(pageUrl)};\n${KEEP_MODE_ON_LINKS}`;
+}
+
+/**
+ * Appends the creator's overlay to the end of the body.
+ * @param {import('hast').Root} tree The document tree (mutated in place)
+ * @param {{ pageUrl: string, apiBase: string }} target
+ * @param {string | undefined} [nonce] CSP nonce for injected scripts
+ */
+export function applyCreatorToDocument(tree, { pageUrl, apiBase }, nonce) {
+  const withNonce = nonce === undefined ? {} : { nonce };
+  select('body', tree).children.push(
+    h('script', withNonce, inlineScript(pageUrl)),
+    h('script', {
+      src: `${apiBase}/overlay.js`,
+      'data-api': apiBase,
+      'data-mode': 'viewer',
+      'data-auth': 'host',
+      ...withNonce,
+    }),
+  );
+}

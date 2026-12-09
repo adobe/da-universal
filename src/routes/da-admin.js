@@ -23,6 +23,9 @@ import {
   applyQuickEditToDocument, buildQuickEditNotFoundResponse,
 } from '../utils/quick-edit.js';
 import {
+  applyCreatorToDocument, getCreatorApiBase, getCreatorPageUrl, getCreatorService,
+} from '../utils/creator.js';
+import {
   daResp, empty503, get401, get404, get415, get503, head401, head404, post404, post405, post503,
 } from '../responses/index.js';
 import {
@@ -153,9 +156,11 @@ async function sourceGet({ req, env, daCtx }) {
   }
 
   // determine the request type before `req` is reassigned to the admin request.
-  // quick-edit takes precedence; UE is gated on its hosted suffixes or configured local host;
-  // preview hosts render the composed page as-is.
+  // the creator mode, when its service is usable, replaces every other layer; quick-edit comes
+  // next; UE is gated on its hosted suffixes or configured local host; preview hosts render the
+  // composed page as-is.
   const url = new URL(req.url);
+  const isCreator = url.searchParams.has('creator') && getCreatorService(env) !== undefined;
   const isQuickEdit = url.searchParams.has('quick-edit');
   const isUE = url.hostname.endsWith('.ue.da.live')
     || url.hostname.endsWith('.stage-ue.da.live')
@@ -216,7 +221,12 @@ async function sourceGet({ req, env, daCtx }) {
   const nonce = applyCsp(documentTree);
 
   // layer the request-specific instrumentation on top of the composed page
-  if (isQuickEdit) {
+  if (isCreator) {
+    applyCreatorToDocument(documentTree, {
+      pageUrl: getCreatorPageUrl(daCtx, aemCtx),
+      apiBase: getCreatorApiBase(url, daCtx),
+    }, nonce);
+  } else if (isQuickEdit) {
     // the composed head owns its policy because applyCsp rewrote it
     applyQuickEditToDocument(documentTree, nonce);
   } else if (isUE) {

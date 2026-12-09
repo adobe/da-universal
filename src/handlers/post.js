@@ -10,9 +10,13 @@
  * governing permissions and limitations under the License.
  */
 import { get404 } from '../responses/index.js';
+import { handleCreatorRequest, isCreatorRequest } from '../routes/creator.js';
 import { daSourcePost } from '../routes/da-admin.js';
 
 export default async function postHandler({ req, env, daCtx }) {
+  // with its service set, the creator's addresses are its own
+  if (isCreatorRequest({ env, daCtx })) return handleCreatorRequest({ req, env, daCtx });
+
   if (!daCtx.site) return get404();
 
   // for now forward all POST requests to the da-admin

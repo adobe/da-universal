@@ -11,6 +11,8 @@
  */
 import { getDaCtx } from './utils/daCtx.js';
 import { isTrustedOrigin } from './utils/constants.js';
+import { readCreatorSetting } from './utils/creator.js';
+import { handleCreatorRequest, isCreatorRequest } from './routes/creator.js';
 
 import getHandler from './handlers/get.js';
 import { get404, getRobots } from './responses/index.js';
@@ -48,11 +50,18 @@ export default {
 
     const daCtx = getDaCtx(req);
 
+    // a setting that is there but not used would otherwise leave the creator off without a word
+    const { unusable } = readCreatorSetting(env);
+    if (unusable) console.error(`CREATOR_LLM ${unusable}, so the creator is off`);
+
     let resp;
     try {
       switch (req.method) {
         case 'OPTIONS':
-          resp = await optionsHandler({ req });
+          // the creator's addresses refuse every method but GET and POST, a preflight too
+          resp = isCreatorRequest({ env, daCtx })
+            ? await handleCreatorRequest({ req, env, daCtx })
+            : await optionsHandler({ req });
           break;
         case 'HEAD':
           resp = await headHandler({ req, env, daCtx });
@@ -64,7 +73,9 @@ export default {
           resp = await postHandlers({ req, env, daCtx });
           break;
         default:
-          resp = unknownHandler();
+          resp = isCreatorRequest({ env, daCtx })
+            ? await handleCreatorRequest({ req, env, daCtx })
+            : unknownHandler();
       }
     } catch (e) {
       console.error(`500 ${req.method} ${url.pathname}: ${e.name}: ${e.message}`, e);

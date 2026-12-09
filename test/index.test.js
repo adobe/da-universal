@@ -222,4 +222,289 @@ describe('worker fetch handler', () => {
       assert.strictEqual(res.headers.get('Access-Control-Allow-Origin'), '*');
     });
   });
+
+  // GET, HEAD and POST reach the forward through their handlers; the other methods do not have a
+  // handler that knows the site, so the worker sends them there itself
+  describe('a method other than GET, HEAD and POST on a creator address', () => {
+    let worker;
+
+    beforeEach(async () => {
+      // a 204 cannot carry the body that names the handler, so this one answers 200
+      worker = (await esmock('../src/index.js', {
+        ...HANDLER_MOCKS,
+        '../src/handlers/options.js': { default: async () => new Response('options-handled') },
+      })).default;
+    });
+
+    const send = (method, url, env) => worker.fetch(new Request(url, {
+      method,
+      headers: {
+        Origin: 'https://da.live',
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'content-type',
+      },
+    }), env);
+
+    [
+      ['a hosted address', 'https://main--site--org.ue.da.live/.creator/llm/api/x'],
+      ['localhost', 'https://localhost:4712/org/site/.creator/llm/api/x'],
+    ].forEach(([where, url]) => {
+      ['OPTIONS', 'PUT', 'DELETE'].forEach((method) => {
+        it(`answers ${method} with 405 on ${where}`, async () => {
+          const res = await send(method, url, { CREATOR_LLM: 'http://localhost:4330' });
+
+          assert.strictEqual(res.status, 405);
+          assert.strictEqual(res.headers.get('Allow'), 'GET, POST');
+          assert.strictEqual(res.headers.get('content-type'), 'application/json');
+          assert.ok((await res.json()).error);
+        });
+
+        it(`answers ${method} as the worker did before the creator without the setting on ${where}`, async () => {
+          const res = await send(method, url, {});
+
+          if (method === 'OPTIONS') {
+            assert.strictEqual(res.status, 200);
+            assert.strictEqual(await res.text(), 'options-handled');
+          } else {
+            assert.strictEqual(res.status, 405);
+            assert.strictEqual(await res.text(), 'unknown');
+          }
+        });
+      });
+    });
+
+    it('leaves OPTIONS on any other address to the options handler', async () => {
+      const optionsWorker = (await esmock('../src/index.js', {
+        ...HANDLER_MOCKS,
+        '../src/handlers/options.js': { default: async () => new Response('options-handled') },
+      })).default;
+
+      const res = await optionsWorker.fetch(new Request('https://main--site--org.ue.da.live/.creatorx/llm', {
+        method: 'OPTIONS',
+      }), { CREATOR_LLM: 'http://localhost:4330' });
+
+      assert.strictEqual(await res.text(), 'options-handled');
+    });
+  });
+
+  // through the whole worker, so withCorsHeaders, which trusts some origins with credentials,
+  // is on the way out
+  describe('the creator forward through the worker', () => {
+    const env = { CREATOR_LLM: 'http://localhost:4330' };
+    let worker;
+
+    beforeEach(async () => {
+      worker = (await import('../src/index.js')).default;
+    });
+
+    afterEach(() => {
+      delete globalThis.fetch;
+    });
+
+    it('refuses a trusted origin with the author cookie before anything reaches the service', async () => {
+      let fetched = 0;
+      globalThis.fetch = async () => {
+        fetched += 1;
+        return new Response('{}');
+      };
+
+      const res = await worker.fetch(new Request('https://main--site--org.ue.da.live/.creator/llm/api/x', {
+        method: 'POST',
+        body: 'x',
+        headers: {
+          Origin: 'https://da.live',
+          'Sec-Fetch-Site': 'same-site',
+          'Sec-Fetch-Mode': 'cors',
+          Cookie: 'auth_token=a',
+          'Content-Type': 'text/plain',
+        },
+      }), env);
+
+      assert.strictEqual(res.status, 403);
+      assert.strictEqual(fetched, 0);
+    });
+
+    it('streams the answer through the CORS headers', async () => {
+      let feed;
+      globalThis.fetch = async () => new Response(new ReadableStream({
+        start(controller) {
+          feed = controller;
+        },
+      }), { headers: { 'content-type': 'text/event-stream', 'access-control-allow-origin': 'https://evil.example' } });
+
+      const res = await worker.fetch(new Request('https://main--site--org.ue.da.live/.creator/llm/api/stream', {
+        headers: { 'Sec-Fetch-Site': 'same-origin', Cookie: 'auth_token=a' },
+      }), env);
+
+      assert.notStrictEqual(res.headers.get('Access-Control-Allow-Origin'), 'https://evil.example');
+      const reader = res.body.getReader();
+      feed.enqueue(new TextEncoder().encode('data: first\n\n'));
+      assert.strictEqual(new TextDecoder().decode((await reader.read()).value), 'data: first\n\n');
+      feed.close();
+      assert.strictEqual((await reader.read()).done, true);
+    });
+
+    // a header set twice would read as both values joined with ", "
+    it('carries each of the forward\'s own headers exactly once after the CORS headers', async () => {
+      globalThis.fetch = async () => new Response('{}', {
+        headers: {
+          'content-type': 'application/json',
+          'cache-control': 'public, max-age=86400',
+          'x-content-type-options': 'none',
+          'content-security-policy': "default-src 'none'",
+          'cross-origin-resource-policy': 'cross-origin',
+        },
+      });
+
+      const res = await worker.fetch(new Request('https://main--site--org.ue.da.live/.creator/llm/api/x', {
+        headers: { 'Sec-Fetch-Site': 'same-origin', Cookie: 'auth_token=a' },
+      }), env);
+
+      assert.strictEqual(res.status, 200);
+      assert.strictEqual(res.headers.get('cache-control'), 'no-store');
+      assert.strictEqual(res.headers.get('x-content-type-options'), 'nosniff');
+      assert.strictEqual(res.headers.get('content-security-policy'), 'sandbox');
+      assert.strictEqual(res.headers.get('cross-origin-resource-policy'), 'same-origin');
+      assert.ok(res.headers.get('access-control-allow-origin'));
+    });
+  });
+
+  // the worker with its real handlers and its real gate. Every route a request could reach is
+  // counted and answers as itself; the creator's forward only records that it was entered. What
+  // each request got before the creator was added is read off the code before it
+  describe('a path under /.creator/ while the creator is off', () => {
+    const HOSTED = 'https://main--site--org.ue.da.live';
+    const LOCAL = 'https://localhost:4712';
+    const NO_SITE = 'https://da.live';
+    const route = (name) => ({ status: 200, body: `from the ${name}`, routes: [name] });
+    const CORS = { status: 204, body: '', routes: [] };
+    const UNKNOWN = { status: 501, body: '{"message":"Unknown method."}', routes: [] };
+
+    const BEFORE = [
+      ['GET', `${HOSTED}/.creator/llm/overlay.js`, route('preview proxy')],
+      ['GET', `${HOSTED}/.creator/notes`, route('store')],
+      ['GET', `${LOCAL}/org/site/.creator/llm/overlay.js`, route('preview proxy')],
+      ['GET', `${LOCAL}/org/site/.creator/notes`, route('store')],
+      // on localhost the first two segments name the org and the site
+      ['GET', `${LOCAL}/.creator/llm/gimme_cookie`, route('cookie route')],
+      ['GET', `${NO_SITE}/.creator/llm/overlay.js`, { status: 404, body: '', routes: [] }],
+      ['HEAD', `${HOSTED}/.creator/llm/overlay.js`, route('preview proxy')],
+      ['HEAD', `${HOSTED}/.creator/notes`, route('store')],
+      ['HEAD', `${LOCAL}/org/site/.creator/llm/overlay.js`, route('preview proxy')],
+      ['HEAD', `${LOCAL}/org/site/.creator/notes`, route('store')],
+      ['HEAD', `${NO_SITE}/.creator/llm/overlay.js`, { status: 404, body: '', routes: [] }],
+      ['POST', `${HOSTED}/.creator/llm/api/x`, route('store')],
+      ['POST', `${LOCAL}/org/site/.creator/llm/api/x`, route('store')],
+      ['POST', `${NO_SITE}/.creator/llm/api/x`, { status: 404, body: '', routes: [] }],
+      ['OPTIONS', `${HOSTED}/.creator/llm/api/x`, CORS],
+      ['OPTIONS', `${LOCAL}/org/site/.creator/llm/api/x`, CORS],
+      ['OPTIONS', `${NO_SITE}/.creator/llm/api/x`, CORS],
+      ['PUT', `${HOSTED}/.creator/llm/api/x`, UNKNOWN],
+      ['PUT', `${LOCAL}/org/site/.creator/llm/api/x`, UNKNOWN],
+      ['PUT', `${NO_SITE}/.creator/llm/api/x`, UNKNOWN],
+    ];
+
+    let worker;
+    let seen;
+    let errors;
+    let consoleError;
+
+    before(async () => {
+      const answer = (name) => async () => {
+        seen.push(name);
+        return new Response(`from the ${name}`, { status: 200 });
+      };
+      worker = (await esmock('../src/index.js', {}, {
+        '../src/routes/aem-proxy.js': { handleAEMProxyRequest: answer('preview proxy') },
+        '../src/routes/da-admin.js': {
+          daSourceGet: answer('store'), daSourceHead: answer('store'), daSourcePost: answer('store'),
+        },
+        '../src/routes/cookie.js': { getCookie: answer('cookie route') },
+        '../src/routes/creator.js': { handleCreatorRequest: answer('creator') },
+      })).default;
+    });
+
+    beforeEach(() => {
+      seen = [];
+      errors = [];
+      consoleError = console.error;
+      console.error = (...args) => errors.push(args.join(' '));
+    });
+
+    afterEach(() => {
+      console.error = consoleError;
+    });
+
+    const send = (method, url, env) => worker.fetch(new Request(url, {
+      method,
+      body: method === 'POST' ? '{"say":"hi"}' : undefined,
+      headers: {
+        Authorization: 'Bearer t',
+        Origin: 'https://da.live',
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'content-type',
+      },
+    }), env);
+
+    [
+      ['without the setting', {}, false],
+      ['with an empty setting', { CREATOR_LLM: '' }, false],
+      ['with a setting that has a query', { CREATOR_LLM: 'http://localhost:4330/?key=1' }, true],
+      ['with a setting that has a user name and a password', { CREATOR_LLM: 'http://zork:qux9@localhost:4330' }, true],
+      ['with a setting of another scheme', { CREATOR_LLM: 'ftp://localhost:4330' }, true],
+    ].forEach(([title, env, saysWhy]) => {
+      describe(title, () => {
+        BEFORE.forEach(([method, url, before]) => {
+          it(`answers ${method} ${url} as before and does not enter the creator`, async () => {
+            const res = await send(method, url, env);
+
+            assert.strictEqual(res.status, before.status);
+            assert.strictEqual(await res.text(), before.body);
+            assert.deepStrictEqual(seen, before.routes);
+            assert.strictEqual(errors.length, saysWhy ? 1 : 0, errors.join('\n'));
+          });
+        });
+
+        if (saysWhy) {
+          it('says once for each request that CREATOR_LLM is not used, and not what it is', async () => {
+            await send('GET', `${HOSTED}/products/`, env);
+            await send('GET', `${HOSTED}/.creator/llm/overlay.js`, env);
+
+            assert.strictEqual(errors.length, 2);
+            errors.forEach((error) => {
+              assert.match(error, /CREATOR_LLM/);
+              assert.doesNotMatch(error, /zork|qux9|key=1|ftp:/);
+            });
+          });
+        }
+      });
+    });
+
+    // the same harness with the setting, so a recorder that is never wired cannot pass the above
+    describe('with a usable setting', () => {
+      ['GET', 'HEAD', 'POST', 'OPTIONS', 'PUT'].forEach((method) => {
+        [`${HOSTED}/.creator/llm/api/x`, `${LOCAL}/org/site/.creator/llm/api/x`, `${NO_SITE}/.creator/llm/api/x`].forEach((url) => {
+          it(`enters the creator for ${method} ${url}, and says nothing`, async () => {
+            const res = await send(method, url, { CREATOR_LLM: 'http://localhost:4330' });
+
+            assert.strictEqual(res.status, 200);
+            assert.deepStrictEqual(seen, ['creator']);
+            assert.deepStrictEqual(errors, []);
+          });
+        });
+      });
+
+      // the store would read these as /.creator/llm/x
+      ['GET', 'POST'].forEach((method) => {
+        [`${HOSTED}/.%63reator/llm/x`, `${LOCAL}/org/site/.%63reator/llm/x`].forEach((url) => {
+          it(`enters the creator for ${method} ${url}, with an escaped letter`, async () => {
+            const res = await send(method, url, { CREATOR_LLM: 'http://localhost:4330' });
+
+            assert.strictEqual(res.status, 200);
+            assert.deepStrictEqual(seen, ['creator']);
+          });
+        });
+      });
+    });
+  });
 });
