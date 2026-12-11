@@ -11,6 +11,8 @@
  */
 
 export const STATE_TTL_SECONDS = 600;
+// not imported from routes/login.js, which imports this module
+const LOGOUT_PREFIX = '/.logout';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -83,14 +85,15 @@ export async function verifyState(secret, state, now = Date.now()) {
 }
 
 /**
- * A same-origin path to return to after the login, or `/` when it is anything else.
+ * A same-origin path to return to after the login, or `/` when it is anything else, or a
+ * login/logout route.
  */
 export function safePath(path) {
   if (typeof path !== 'string' || !path.startsWith('/')) return '/';
   if (path.startsWith('//') || path.startsWith('/\\')) return '/';
   // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u001f\u007f\\]/.test(path)) return '/';
-  if (path.startsWith('/.login')) return '/';
+  if (path.startsWith('/.login') || path.startsWith(LOGOUT_PREFIX)) return '/';
   return path;
 }
 

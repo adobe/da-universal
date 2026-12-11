@@ -58,7 +58,10 @@ without the editor iframe that `/gimme_cookie` needs.
    site token expires.
 
 `GET /.logout?path=/page` on the site expires `auth_token` and `site_token`, both the `/.login` cookies
-and the partitioned ones `/gimme_cookie` sets, and redirects to the return path.
+and the partitioned ones `/gimme_cookie` sets, and redirects to the return path. It only signs out when the
+request comes from the site itself or is typed (`Sec-Fetch-Site` `same-origin` or `none`). A link from any
+other site, including other preview sites, shows a page with a sign-out link instead. `/.logout` is never
+used as the return path after `/.login`.
 
 A site can hold both the partitioned `/gimme_cookie` cookie and the `/.login` one. The worker reads the
 last `auth_token` and `site_token` the browser sends, which is the newest.

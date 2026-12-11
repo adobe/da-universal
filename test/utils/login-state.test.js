@@ -76,7 +76,8 @@ describe('safePath', () => {
   });
 
   it('falls back to / for anything that could leave the site or loop', () => {
-    ['https://evil.example', '//evil.example', '/\\evil.example', 'x', '/a\nb', '/.login', '/.login/ack', null]
+    ['https://evil.example', '//evil.example', '/\\evil.example', 'x', '/a\nb', '/.login', '/.login/ack',
+      '/.logout', '/.logout?path=/x', '/.logout/', null]
       .forEach((p) => assert.strictEqual(safePath(p), '/', p));
   });
 });

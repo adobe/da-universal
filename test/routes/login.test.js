@@ -122,6 +122,13 @@ describe('login', () => {
       assert.strictEqual(payload.p, '/');
     });
 
+    it('does not return to /.logout after signing in', async () => {
+      const { state } = await start('/.logout');
+
+      const payload = JSON.parse(Buffer.from(state.split('.')[0], 'base64url').toString());
+      assert.strictEqual(payload.p, '/');
+    });
+
     it('is not offered on hosts outside the login suffix', async () => {
       const res = await startLogin({ req: new Request('https://main--site--org.ue.da.live/.login'), env });
       assert.strictEqual(res.status, 404);
@@ -186,8 +193,8 @@ describe('login', () => {
   });
 
   describe('logout', () => {
-    const signOut = (path) => logout({
-      req: new Request(`https://${SITE}/.logout${path === undefined ? '' : `?path=${encodeURIComponent(path)}`}`),
+    const signOut = (path, headers = {}) => logout({
+      req: new Request(`https://${SITE}/.logout${path === undefined ? '' : `?path=${encodeURIComponent(path)}`}`, { headers }),
       env,
     });
 
@@ -208,6 +215,35 @@ describe('login', () => {
     it('returns to the site root when the path is missing or leaves the site', async () => {
       assert.strictEqual((await signOut()).headers.get('Location'), `https://${SITE}/`);
       assert.strictEqual((await signOut('//evil.example')).headers.get('Location'), `https://${SITE}/`);
+    });
+
+    it('signs out when the request comes from the site itself or is typed', async () => {
+      for (const site of ['same-origin', 'none', undefined]) {
+        // eslint-disable-next-line no-await-in-loop
+        const res = await signOut('/docs/page', site ? { 'Sec-Fetch-Site': site } : {});
+        assert.strictEqual(res.status, 302, site);
+        assert.strictEqual(res.headers.getSetCookie().length, 4, site);
+      }
+    });
+
+    it('asks for confirmation instead of signing out when another site sends the user', async () => {
+      for (const site of ['same-site', 'cross-site']) {
+        // eslint-disable-next-line no-await-in-loop
+        const res = await signOut('/docs/page', { 'Sec-Fetch-Site': site });
+        assert.strictEqual(res.status, 200, site);
+        assert.deepStrictEqual(res.headers.getSetCookie(), [], site);
+        assert.strictEqual(res.headers.get('Cache-Control'), 'no-store');
+        assert.strictEqual(res.headers.get('X-Frame-Options'), 'DENY');
+        assert.ok(res.headers.get('Content-Security-Policy').includes("frame-ancestors 'none'"));
+        // eslint-disable-next-line no-await-in-loop
+        assert.ok((await res.text()).includes('href="/.logout?path=%2Fdocs%2Fpage"'), site);
+      }
+    });
+
+    it('keeps an unsafe return path out of the confirm link', async () => {
+      const body = await (await signOut('//evil.example', { 'Sec-Fetch-Site': 'cross-site' })).text();
+      assert.ok(body.includes('href="/.logout?path=%2F"'));
+      assert.ok(!body.includes('evil.example'));
     });
 
     it('is not offered on hosts outside the login suffix', async () => {

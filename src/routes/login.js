@@ -53,6 +53,22 @@ function failure(status, message, retryPath, nonceName) {
   return new Response(body, { status, headers });
 }
 
+// a page of our own with a same-origin link, so the click that signs out comes from this site;
+// it cannot be framed, so another site cannot steer that click
+function confirmLogout(path) {
+  const href = escapeHtml(`${LOGOUT_PATH}?path=${encodeURIComponent(path)}`);
+  const body = `<html><body><h1>Sign out</h1><p><a href="${href}">Sign out of this site</a></p></body></html>`;
+  return new Response(body, {
+    status: 200,
+    headers: {
+      ...LOGIN_HEADERS,
+      'Content-Type': 'text/html',
+      'X-Frame-Options': 'DENY',
+      'Content-Security-Policy': "frame-ancestors 'none'",
+    },
+  });
+}
+
 function readCookie(req, name) {
   const cookies = req.headers.get('Cookie') || '';
   const match = cookies.match(new RegExp(`(?:^|;\\s*)${name}=([^;]*)`));
@@ -198,12 +214,20 @@ export async function siteAck({ req, env, daCtx }) {
 }
 
 /**
- * GET site/.logout?path=/x — expires the auth cookies and returns to the site.
+ * GET site/.logout?path=/x — expires the auth cookies and returns to the site. A request sent
+ * from another site gets a confirmation page instead.
  */
 export function logout({ req, env }) {
   const url = new URL(req.url);
   if (!isLoginSiteHost(url.hostname, env.LOGIN_SITE_SUFFIX)) {
     return new Response(null, { status: 404 });
+  }
+  const path = safePath(url.searchParams.get('path'));
+
+  // same-site is refused too: every preview site is same-site with the others under da.live
+  const fetchSite = req.headers.get('Sec-Fetch-Site');
+  if (fetchSite && !['same-origin', 'none'].includes(fetchSite.toLowerCase())) {
+    return confirmLogout(path);
   }
 
   // both the /.login cookies and the partitioned ones gimme_cookie sets, which this host also sees
@@ -211,5 +235,5 @@ export function logout({ req, env }) {
     buildCookie(name, '', { sameSite: 'Lax', maxAge: 0 }),
     buildCookie(name, '', { maxAge: 0 }),
   ]);
-  return redirect(`${url.origin}${safePath(url.searchParams.get('path'))}`, cookies);
+  return redirect(`${url.origin}${path}`, cookies);
 }
