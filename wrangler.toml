@@ -2,9 +2,10 @@ name = "da-ue"
 main = "src/index.js"
 compatibility_date = "2023-11-21"
 
-vars = { UE_HOST = "ue.da.live", DA_ADMIN = "https://admin.da.live", AEM_API = "https://api.aem.live", HLX_CONFIG_SERVICE = "https://config.aem.page" }
+vars = { UE_HOST = "ue.da.live", DA_ADMIN = "https://admin.da.live", AEM_API = "https://api.aem.live", HLX_CONFIG_SERVICE = "https://config.aem.page", IMS_HOST = "https://ims-na1.adobelogin.com", IMS_CLIENT_ID = "darkalley", IMS_SCOPE = "ab.manage,AdobeID,gnav,openid,org.read,read_organizations,session,aem.frontend.all,additional_info.ownerOrg,additional_info.projectedProductContext,account_cluster.read", LOGIN_HOST = "login.preview.da.live", LOGIN_SITE_SUFFIX = ".preview.da.live" }
 services = [{ binding = "daadmin", service = "da-admin" }]
-secrets = { required = ["HLX_CONFIG_SERVICE_TOKEN"] }
+# IMS_CLIENT_SECRET is optional: it is only sent to IMS when set
+secrets = { required = ["HLX_CONFIG_SERVICE_TOKEN", "LOGIN_STATE_SIGN_SECRET"] }
 
 [dev]
 port = 4712
@@ -17,9 +18,9 @@ services = [{ binding = "daadmin", service = "da-admin-local" }]
 secrets = { required = ["HLX_CONFIG_SERVICE_TOKEN"] }
 
 [env.stage]
-vars = { ENVIRONMENT = "stage", UE_HOST = "stage-ue.da.live", UE_SERVICE = "https://universal-editor-service-dev.adobe.io", DA_ADMIN = "https://admin.da.live", AEM_API = "https://api.aem.live", HLX_CONFIG_SERVICE = "https://config.aem.page" }
+vars = { ENVIRONMENT = "stage", UE_HOST = "stage-ue.da.live", UE_SERVICE = "https://universal-editor-service-dev.adobe.io", DA_ADMIN = "https://admin.da.live", AEM_API = "https://api.aem.live", HLX_CONFIG_SERVICE = "https://config.aem.page", IMS_HOST = "https://ims-na1-stg1.adobelogin.com", IMS_CLIENT_ID = "darkalley", IMS_SCOPE = "ab.manage,AdobeID,gnav,openid,org.read,read_organizations,session,aem.frontend.all,additional_info.ownerOrg,additional_info.projectedProductContext,account_cluster.read", LOGIN_HOST = "login.stage-preview.da.live", LOGIN_SITE_SUFFIX = ".stage-preview.da.live" }
 services = [{ binding = "daadmin", service = "da-admin-stage" }]
-secrets = { required = ["HLX_CONFIG_SERVICE_TOKEN"] }
+secrets = { required = ["HLX_CONFIG_SERVICE_TOKEN", "LOGIN_STATE_SIGN_SECRET"] }
 
 [env.stage.observability]
 enabled = true

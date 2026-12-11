@@ -95,6 +95,73 @@ describe('GET handler', () => {
     });
   });
 
+  describe('login', () => {
+    let getHandler;
+    let called;
+    const env = {
+      IMS_HOST: 'https://ims.example',
+      IMS_CLIENT_ID: 'darkalley',
+      LOGIN_HOST: 'login.preview.da.live',
+      LOGIN_SITE_SUFFIX: '.preview.da.live',
+    };
+    const route = (name) => async () => {
+      called = name;
+      return new Response(name);
+    };
+
+    beforeEach(async () => {
+      called = undefined;
+      getHandler = (await esmock('../../src/handlers/get.js', {
+        '../../src/routes/da-admin.js': { daSourceGet: route('daSourceGet') },
+        '../../src/routes/aem-proxy.js': { handleAEMProxyRequest: route('aem') },
+        '../../src/routes/login.js': {
+          startLogin: route('startLogin'),
+          relayAck: route('relayAck'),
+          siteAck: route('siteAck'),
+          logout: route('logout'),
+        },
+      })).default;
+    });
+
+    const get = (url, e = env) => {
+      const req = new Request(url);
+      return getHandler({ req, env: e, daCtx: getDaCtx(req) });
+    };
+
+    it('relays the IMS callback on the login host, which has no site', async () => {
+      await get('https://login.preview.da.live/.login/ack?code=c&state=s');
+      assert.strictEqual(called, 'relayAck');
+    });
+
+    it('answers nothing else on the login host', async () => {
+      const res = await get('https://login.preview.da.live/index.html');
+      assert.strictEqual(res.status, 404);
+      assert.strictEqual(called, undefined);
+    });
+
+    it('starts and finishes the login on a site', async () => {
+      await get('https://main--site--org.preview.da.live/.login?path=/x');
+      assert.strictEqual(called, 'startLogin');
+      await get('https://main--site--org.preview.da.live/.login/ack?code=c&state=s');
+      assert.strictEqual(called, 'siteAck');
+    });
+
+    it('leaves /.login to the site when login is not configured', async () => {
+      await get('https://main--site--org.preview.da.live/.login', {});
+      assert.strictEqual(called, 'daSourceGet');
+    });
+
+    it('signs out on a site', async () => {
+      await get('https://main--site--org.preview.da.live/.logout?path=/x');
+      assert.strictEqual(called, 'logout');
+    });
+
+    it('leaves /.logout to the site when login is not configured', async () => {
+      await get('https://main--site--org.preview.da.live/.logout', {});
+      assert.strictEqual(called, 'daSourceGet');
+    });
+  });
+
   describe('resource extensions', () => {
     let getHandler;
 

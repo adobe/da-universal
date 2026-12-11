@@ -33,6 +33,53 @@ recognized. Scripts that already reference `quick-edit-init.js` are also left
 unchanged. Only modified responses have `Content-Length` and `Content-Encoding`
 removed; `HEAD` requests are unchanged.
 
+## Login
+
+Sites on `${ref}--${site}--${org}.preview.da.live` can sign the author in with IMS at the top level,
+without the editor iframe that `/gimme_cookie` needs.
+
+1. `GET /.login?path=/page` on the site sets a `login_nonce_<hash>` cookie
+   (`HttpOnly; SameSite=Lax; Path=/.login`, 10 minutes) and redirects to IMS. Each attempt has its own
+   cookie, named after the start of the nonce hash, so logins started in two tabs don't interfere. The request uses the
+   authorization code flow with PKCE (S256).
+   The `state` is `base64url(json).base64url(HMAC-SHA-256)`, signed with `LOGIN_STATE_SIGN_SECRET`.
+   It holds the site host, the return path, a SHA-256 hash of the nonce, and an expiry.
+2. IMS only accepts fixed redirect URIs, so it calls back to the relay, `https://login.preview.da.live/.login/ack`.
+   That host verifies the state signature and that the host is a `ref--site--org` preview host. It then
+   redirects the code, unexchanged, with the state to the site's `/.login/ack`.
+3. The site's `/.login/ack` verifies the state again and checks that it was started on this host. It also
+   checks that the nonce cookie matches the hash in the state. Only then does it redeem the code at
+   `/ims/token/v3`, using the PKCE verifier derived from the nonce. A code that leaks on the way can't be
+   redeemed without that browser's cookie.
+   Like `/gimme_cookie`, it then exchanges the IMS token for a site token. It sets
+   `auth_token` and `site_token` as `HttpOnly; Secure; SameSite=Lax` (not partitioned) and
+   redirects to the return path.
+   `auth_token` lasts 84600 seconds, like the one `/gimme_cookie` sets; `site_token` lasts until the
+   site token expires.
+
+`GET /.logout?path=/page` on the site expires `auth_token` and `site_token`, both the `/.login` cookies
+and the partitioned ones `/gimme_cookie` sets, and redirects to the return path. It only signs out when the
+request comes from the site itself or is typed (`Sec-Fetch-Site` `same-origin` or `none`). A link from any
+other site, including other preview sites, shows a page with a sign-out link instead. `/.logout` is never
+used as the return path after `/.login`.
+
+On preview sites, a page that answers 401 links to `/.login` and returns to that page after sign-in. Editor
+hosts and 403 pages get no link.
+
+A site can hold both the partitioned `/gimme_cookie` cookie and the `/.login` one. The worker reads the
+last `auth_token` and `site_token` the browser sends, which is the newest.
+
+Configuration: `IMS_HOST`, `IMS_CLIENT_ID`, `IMS_SCOPE`, `LOGIN_HOST` and `LOGIN_SITE_SUFFIX` vars, plus the
+`LOGIN_STATE_SIGN_SECRET` secret, set separately for each environment. `IMS_CLIENT_SECRET` is optional and is
+sent only when set. Without these vars the `/.login` routes are off, which is the case in dev.
+
+| Env | Sites | Relay | IMS |
+|-----|-------|-------|-----|
+| prod | `*.preview.da.live` | `login.preview.da.live` | `ims-na1.adobelogin.com` |
+| stage | `*.stage-preview.da.live` | `login.stage-preview.da.live` | `ims-na1-stg1.adobelogin.com` |
+
+The relay URL `https://<relay>/.login/ack` must be registered as a redirect URI for the client on that IMS.
+
 ## Developing locally
 
 ### Run

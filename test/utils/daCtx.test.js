@@ -292,6 +292,31 @@ describe('DA context', () => {
       daCtx = getDaCtx(req);
       assert.strictEqual(daCtx.siteToken, undefined);
     });
+
+    it('should use the last site_token when the browser sends two', () => {
+      const req = new Request('https://main--site--org.ue.da.live/folder/content', {
+        headers: { Cookie: 'site_token=older; x=1; site_token=newer' },
+      });
+      daCtx = getDaCtx(req);
+      assert.strictEqual(daCtx.siteToken, 'token newer');
+    });
+  });
+
+  describe('authToken', () => {
+    const withCookie = (Cookie) => getDaCtx(new Request('https://main--site--org.ue.da.live/folder/content', { headers: { Cookie } }));
+
+    it('should use the last auth_token when the browser sends two', () => {
+      assert.strictEqual(withCookie('auth_token=older; auth_token=newer').authToken, 'Bearer newer');
+    });
+
+    it('should not read a cookie whose name only ends in auth_token', () => {
+      assert.strictEqual(withCookie('xauth_token=other').authToken, undefined);
+      assert.strictEqual(withCookie('auth_token=mine; xauth_token=other').authToken, 'Bearer mine');
+    });
+
+    it('should not read auth_token from a site_token value', () => {
+      assert.strictEqual(withCookie('site_token=auth_token=x').authToken, undefined);
+    });
   });
 
   describe('ue-service query parameter', () => {

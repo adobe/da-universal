@@ -92,6 +92,14 @@ describe('getCookie', () => {
       assert.ok(set[0].startsWith('auth_token=thetoken;'));
     });
 
+    it('sets an unchanged partitioned auth cookie for embedding editors', async () => {
+      stubFetch(noAuthNeeded);
+
+      const res = await getCookie({ req: req(), env, daCtx: daCtx() });
+
+      assert.strictEqual(cookies(res)[0], 'auth_token=thetoken; Secure; Path=/; HttpOnly; SameSite=None; Partitioned; Max-Age=84600');
+    });
+
     it('adds the site token for a site behind helix authentication', async () => {
       stubFetch(mints);
 
