@@ -24,14 +24,15 @@ work without changes here.
 
 For `GET` requests whose path ends in `/scripts.js`, the proxy requests an
 uncompressed response. If it is successful JavaScript and the script does not
-export `decorateMain` or `reloadEditable`, the proxy appends a synchronous snippet
+reference `quick-edit-init.js`, the proxy appends a synchronous snippet
 that exposes the script's own `decorateMain`, `loadBlocks` and `loadPage` (when
 defined) as `globalThis.daQuickEditCompat`. This lets the initializer support, for
 example, `lib-franklin.js` projects with private functions without a cookie or page
-reload. Named function and variable exports, export lists and aliased exports are
-recognized. Scripts that already reference `quick-edit-init.js` are also left
-unchanged. Only modified responses have `Content-Length` and `Content-Encoding`
-removed; `HEAD` requests are unchanged.
+reload. The snippet is added even when `decorateMain` or `reloadEditable` is
+exported, so a private `loadPage` remains available for initial page loading.
+The initializer still prefers exported functions for reloading. Scripts that
+already reference `quick-edit-init.js` are left unchanged. Only modified responses
+have `Content-Length` and `Content-Encoding` removed; `HEAD` requests are unchanged.
 
 ## Developing locally
 

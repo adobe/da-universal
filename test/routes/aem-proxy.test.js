@@ -245,10 +245,6 @@ describe('AEM proxy script compatibility', () => {
   });
 
   [
-    'export function decorateMain() {}',
-    'export async function reloadEditable() {}',
-    'const decorateMain = () => {}; export { decorateMain };',
-    'const edit = () => {}; export { edit as reloadEditable };',
     "import('https://da.live/nx/public/plugins/quick-edit/quick-edit-init.js');",
   ].forEach((code) => {
     it(`preserves the source and headers of an already supported script: ${code}`, async () => {
@@ -287,6 +283,26 @@ describe('AEM proxy script compatibility', () => {
       'Content-Encoding': 'gzip',
       ETag: '"script-etag"',
     },
+  });
+
+  [
+    'export function decorateMain() {}',
+    'export async function reloadEditable() {}',
+    'const decorateMain = () => {}; export { decorateMain };',
+    'const edit = () => {}; export { edit as reloadEditable };',
+  ].forEach((code) => {
+    it(`appends compatibility despite named exports: ${code}`, async () => {
+      const req = new Request('https://main--site--org.ue.da.live/scripts/scripts.js');
+      globalThis.fetch = async () => jsResponse(code);
+
+      const res = await handleAEMProxyRequest({ req, env, daCtx: getDaCtx(req) });
+
+      assert.ok((await res.text()).startsWith(`${code}\n;globalThis.daQuickEditCompat = {`));
+      assert.strictEqual(res.headers.get('Content-Length'), null);
+      assert.strictEqual(res.headers.get('Content-Encoding'), null);
+      assert.strictEqual(res.headers.get('Content-Type'), 'application/javascript');
+      assert.strictEqual(res.headers.get('ETag'), '"script-etag"');
+    });
   });
 
   [

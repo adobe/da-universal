@@ -28,8 +28,8 @@ const QUICK_EDIT_IMPORT_MAP = {
 
 const QUICK_EDIT_INIT = 'https://da.live/nx/public/plugins/quick-edit/quick-edit-init.js';
 
-// Appended to a site's scripts.js that does not export the functions the initializer
-// needs. It runs in the script's own scope, so private functions are reachable there.
+// Appended to a site's scripts.js unless it references the initializer.
+// Runs in the script's own scope to expose private functions alongside exported ones.
 const QUICK_EDIT_COMPAT_BOOTSTRAP = `;globalThis.daQuickEditCompat = {
   decorateMain: typeof decorateMain === 'function' ? decorateMain : undefined,
   loadBlocks: typeof loadBlocks === 'function' ? loadBlocks : undefined,
@@ -155,26 +155,13 @@ export function prepareQuickEditDocument(html, nonce) {
 }
 
 /**
- * Detect named exports the initializer can use without the compatibility fallback.
- * @param {string} code The scripts.js source
- * @returns {boolean}
- */
-function exportsQuickEditFunctions(code) {
-  if (/\bexport\s+(?:(?:async\s+)?function\s+|(?:const|let)\s+)(?:decorateMain|reloadEditable)(?![\w$])/.test(code)) return true;
-
-  return [...code.matchAll(/\bexport\s*\{([^}]*)\}/g)].some(([, list]) => list
-    .split(',')
-    .some((entry) => /^(?:decorateMain|reloadEditable)$/.test(entry.trim().split(/\s+as\s+/).at(-1))));
-}
-
-/**
  * Append the compatibility bootstrap to a scripts.js source, unless it already
- * exports decorateMain/reloadEditable or references quick-edit-init.js.
+ * references quick-edit-init.js. Exports do not guarantee loadPage is public.
  * @param {string} code The scripts.js source
  * @returns {string}
  */
 export function transformScriptForQuickEditCompat(code) {
-  if (code.includes('quick-edit-init.js') || exportsQuickEditFunctions(code)) return code;
+  if (code.includes('quick-edit-init.js')) return code;
   return `${code}\n${QUICK_EDIT_COMPAT_BOOTSTRAP}`;
 }
 
