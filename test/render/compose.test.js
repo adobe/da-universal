@@ -61,6 +61,39 @@ describe('render compose', () => {
     assert.ok(html.includes('icon-smile'));
   });
 
+  it('excludes body-level system da-metadata blocks from the rendered HTML', async () => {
+    const sys = (rows) => `<div class="da-metadata">${rows}</div>`;
+    const row = (k, v) => `<div><div>${k}</div><div>${v}</div></div>`;
+    const body = '<header></header><main><div><p>Main content</p>'
+      + `<div class="metadata">${row('title', 'Authored')}</div>`
+      + '<div class="da-metadata"><p>nested authored</p></div></div></main>'
+      + `<footer><p>Footer</p></footer>${
+        sys(row('syncstate', 'synced') + row('rolloutbase', '/base'))
+      }${sys(row('rolloutbase', '/other'))}`;
+    const legacy = `<header></header><main><div><p>Legacy</p></div></main>${
+      sys(row('syncstate', 'stale'))}<footer></footer>`;
+
+    const html = serializeHtml(await composeHtml(daCtx, aemCtx, body, headHtml));
+    assert.ok(html.includes('Main content'));
+    assert.ok(html.includes('Footer'));
+    assert.ok(html.includes('class="metadata"'));
+    assert.ok(html.includes('nested authored'));
+    assert.ok(!html.includes('syncstate'));
+    assert.ok(!html.includes('rolloutbase'));
+
+    const legacyTree = await composeHtml(daCtx, aemCtx, legacy, headHtml);
+    const legacyHtml = serializeHtml(legacyTree);
+    assert.ok(legacyHtml.includes('Legacy'));
+    assert.ok(!legacyHtml.includes('syncstate'));
+    assert.ok(select('footer', legacyTree));
+  });
+
+  it('keeps non-div body-level elements that carry the da-metadata class', async () => {
+    const body = '<header class="da-metadata"><p>Header content</p></header><main></main>';
+    const html = serializeHtml(await composeHtml(daCtx, aemCtx, body, headHtml));
+    assert.ok(html.includes('Header content'));
+  });
+
   it('does not add any UE instrumentation', async () => {
     const tree = await composeHtml(daCtx, aemCtx, '<div><p>content</p></div>', headHtml);
     const html = serializeHtml(tree);

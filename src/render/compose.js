@@ -119,6 +119,9 @@ export async function composeHtml(daCtx, aemCtx, bodyHtmlStr, headHtmlStr) {
   // parse and inject the body HTML
   const bodyNode = select('body', documentTree);
   const bodyTree = fromHtml(bodyHtmlStr, { fragment: true });
+  bodyTree.children = bodyTree.children.filter(
+    (node) => !(node.tagName === 'div' && node.properties?.className?.includes('da-metadata')),
+  );
   bodyNode.children = bodyTree.children;
 
   // fetch bulk metadata, extract metadata block from the body and merge them. the sheet is the
