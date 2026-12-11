@@ -12,17 +12,21 @@
 
 import { select } from 'hast-util-select';
 import { h } from 'hastscript';
+import getSiteConfig from '../storage/site.js';
 
 /** The path, after `/{org}/{site}` on localhost, under which the creator's service is reached. */
 export const CREATOR_API_PATH = '/.creator/llm';
 
 /**
- * Reads the creator's service from the `CREATOR_LLM` setting. A setting is not used when it is not
- * an http: or https: address, or when building the forward's address would drop a part of it
- * without a word: a query, a fragment, a user name or a password.
+ * Reads the creator's service and forwarding secret from the `CREATOR_LLM` and
+ * `CREATOR_LLM_SECRET` settings. The service is not used when its address is not https:, except
+ * for http: on this computer, or when building the forward's address would drop a part of it
+ * without a word: a query, a fragment, a user name or a password. The secret is not used when it
+ * is missing, shorter than 32 characters, longer than 256, or has a character outside its grammar.
  * @param {object} env
- * @returns {{ service?: URL, unusable?: string }} the service; or, for a setting that is there but
- * not used, why, without repeating the setting; neither when it is not set
+ * @returns {{ service?: URL, secret?: string, setting?: string, unusable?: string }} the service
+ * and secret; or the name of a setting that is not used and why, without repeating its value;
+ * neither when the service is not set
  */
 export function readCreatorSetting(env) {
   if (!env?.CREATOR_LLM) return {};
@@ -31,22 +35,42 @@ export function readCreatorSetting(env) {
     url = new URL(env.CREATOR_LLM);
   } catch (e) {
     if (!(e instanceof TypeError)) throw e;
-    return { unusable: 'is not an address' };
+    return { setting: 'CREATOR_LLM', unusable: 'is not an address' };
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    return { unusable: 'is not an http: or https: address' };
+    return { setting: 'CREATOR_LLM', unusable: 'is not an http: or https: address' };
   }
-  if (url.username || url.password) return { unusable: 'has a user name or a password' };
+  if (url.protocol === 'http:'
+    && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
+    return { setting: 'CREATOR_LLM', unusable: 'must use https: away from this computer' };
+  }
+  if (url.username || url.password) {
+    return { setting: 'CREATOR_LLM', unusable: 'has a user name or a password' };
+  }
   // an empty query or fragment reads as '' from `search` and `hash`, but stays in the address;
   // a ? after the # belongs to the fragment
-  if (url.href.split('#')[0].includes('?')) return { unusable: 'has a query' };
-  if (url.href.includes('#')) return { unusable: 'has a fragment' };
-  return { service: url };
+  if (url.href.split('#')[0].includes('?')) {
+    return { setting: 'CREATOR_LLM', unusable: 'has a query' };
+  }
+  if (url.href.includes('#')) return { setting: 'CREATOR_LLM', unusable: 'has a fragment' };
+
+  const secret = env.CREATOR_LLM_SECRET;
+  if (!secret) return { setting: 'CREATOR_LLM_SECRET', unusable: 'is missing' };
+  if (secret.length < 32) {
+    return { setting: 'CREATOR_LLM_SECRET', unusable: 'is shorter than 32 characters' };
+  }
+  if (secret.length > 256) {
+    return { setting: 'CREATOR_LLM_SECRET', unusable: 'is longer than 256 characters' };
+  }
+  if (/[^A-Za-z0-9._~+/=-]/.test(secret)) {
+    return { setting: 'CREATOR_LLM_SECRET', unusable: 'has a character it cannot have' };
+  }
+  return { service: url, secret };
 }
 
 /**
  * @param {object} env
- * @returns {URL | undefined} the service, or undefined when the setting is not set or not usable
+ * @returns {URL | undefined} the service, or undefined when either setting is not usable
  */
 export function getCreatorService(env) {
   return readCreatorSetting(env).service;
@@ -61,6 +85,51 @@ export function getCreatorService(env) {
 export function getCreatorApiBase(requestUrl, daCtx) {
   const prefix = daCtx.orgSiteInPath ? `/${daCtx.org}/${daCtx.site}` : '';
   return `${requestUrl.origin}${prefix}${CREATOR_API_PATH}`;
+}
+
+/**
+ * Chooses the site whose code the overlay changes.
+ * @param {object} env
+ * @param {object} daCtx
+ * @param {{
+ *   code: {owner: string|undefined, repo: string|undefined},
+ *   onSourceBus: boolean,
+ *   org: string,
+ *   site: string,
+ * }} pageSite
+ * @returns {Promise<{org: string, site: string, ref: string}>}
+ */
+export async function getCreatorSite(env, daCtx, pageSite) {
+  const ownSite = { org: daCtx.org, site: daCtx.site, ref: daCtx.ref };
+  if (daCtx.ref !== 'main' || pageSite.onSourceBus) return ownSite;
+
+  const creatorSite = { org: daCtx.org, site: `${daCtx.site}-creator`, ref: 'main' };
+  let config;
+  try {
+    config = await getSiteConfig(env, creatorSite);
+  } catch (e) {
+    const cause = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+    console.warn(`creator site lookup failed for ${creatorSite.org}/${creatorSite.site}: ${cause}`);
+    return ownSite;
+  }
+
+  const creatorOwner = config.code?.owner;
+  const creatorRepo = config.code?.repo;
+  const pageOwner = pageSite.code?.owner;
+  const pageRepo = pageSite.code?.repo;
+  if (config.exists
+    && !config.onSourceBus
+    && config.org === pageSite.org
+    && config.site === pageSite.site
+    && typeof creatorOwner === 'string' && creatorOwner.length
+    && typeof creatorRepo === 'string' && creatorRepo.length
+    && typeof pageOwner === 'string' && pageOwner.length
+    && typeof pageRepo === 'string' && pageRepo.length
+    && (creatorOwner !== pageOwner || creatorRepo !== pageRepo)
+    && typeof config.head === 'string' && config.head.trim().length) {
+    return creatorSite;
+  }
+  return ownSite;
 }
 
 /**
@@ -129,7 +198,7 @@ export function applyCreatorToDocument(tree, { pageUrl, apiBase }, nonce) {
       src: `${apiBase}/overlay.js`,
       'data-api': apiBase,
       'data-mode': 'viewer',
-      'data-auth': 'host',
+      'data-auth': 'forwarded',
       ...withNonce,
     }),
   );

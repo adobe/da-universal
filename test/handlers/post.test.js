@@ -53,7 +53,10 @@ describe('POST handler', () => {
   });
 
   describe('the creator forward', () => {
-    const SETTING = { CREATOR_LLM: 'http://localhost:4330' };
+    const SETTING = {
+      CREATOR_LLM: 'http://localhost:4330',
+      CREATOR_LLM_SECRET: 'made-up-forward-secret-000000000',
+    };
     let fetched;
 
     beforeEach(() => {

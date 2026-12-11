@@ -17,6 +17,7 @@ import { handleCreatorRequest, isCreatorRequest } from '../../src/routes/creator
 const SERVICE = 'http://localhost:4330';
 const PAGE = 'https://main--site--org.preview.da.live';
 const AUTH = { authorization: 'Bearer t' };
+const SECRET = 'made-up-forward-secret-000000000';
 const LIMIT = 4 * 1024 * 1024;
 
 const ok = () => new Response('{"ok":true}', { status: 200, headers: { 'content-type': 'application/json' } });
@@ -31,7 +32,7 @@ const forward = async (path, {
   headers = AUTH,
   body,
   reader,
-  env = { CREATOR_LLM: SERVICE },
+  env = { CREATOR_LLM: SERVICE, CREATOR_LLM_SECRET: SECRET },
   service = ok,
   origin = PAGE,
   daCtx: patch = {},
@@ -168,7 +169,7 @@ describe('the creator forward', () => {
   });
 
   describe('which requests are its own', () => {
-    const on = { CREATOR_LLM: SERVICE };
+    const on = { CREATOR_LLM: SERVICE, CREATOR_LLM_SECRET: SECRET };
     const owns = (env, path) => isCreatorRequest({ env, daCtx: getDaCtx(new Request(`${PAGE}${path}`)) });
 
     // the store reads a path decoded, lower-cased and without empty segments, so
@@ -189,11 +190,14 @@ describe('the creator forward', () => {
     [
       {},
       { CREATOR_LLM: '' },
-      { CREATOR_LLM: 'ftp://localhost:4330' },
-      { CREATOR_LLM: 'localhost:4330' },
-      { CREATOR_LLM: `${SERVICE}/?key=1` },
-      { CREATOR_LLM: `${SERVICE}/#part` },
-      { CREATOR_LLM: 'http://zork@localhost:4330' },
+      { CREATOR_LLM: 'ftp://localhost:4330', CREATOR_LLM_SECRET: SECRET },
+      { CREATOR_LLM: 'localhost:4330', CREATOR_LLM_SECRET: SECRET },
+      { CREATOR_LLM: `${SERVICE}/?key=1`, CREATOR_LLM_SECRET: SECRET },
+      { CREATOR_LLM: `${SERVICE}/#part`, CREATOR_LLM_SECRET: SECRET },
+      { CREATOR_LLM: 'http://zork@localhost:4330', CREATOR_LLM_SECRET: SECRET },
+      { CREATOR_LLM: SERVICE },
+      { CREATOR_LLM: SERVICE, CREATOR_LLM_SECRET: 'made-up-forward-secret-00000000' },
+      { CREATOR_LLM: SERVICE, CREATOR_LLM_SECRET: 'made-up-forward-secret-00000000,' },
     ].forEach((env) => {
       it(`claims nothing with ${JSON.stringify(env)}`, () => {
         ['/.creator/', '/.creator/llm/overlay.js', '/.CREATOR/llm/x'].forEach((path) => {
@@ -206,7 +210,15 @@ describe('the creator forward', () => {
   // the gate keeps the forward from being entered without a usable setting; if it ever is, it
   // still asks nothing
   describe('if it is reached without a usable setting', () => {
-    [{}, { CREATOR_LLM: '' }, { CREATOR_LLM: 'ftp://localhost:4330' }, { CREATOR_LLM: 'localhost:4330' }, { CREATOR_LLM: `${SERVICE}/?key=1` }].forEach((env) => {
+    [
+      {},
+      { CREATOR_LLM: '' },
+      { CREATOR_LLM: 'ftp://localhost:4330', CREATOR_LLM_SECRET: SECRET },
+      { CREATOR_LLM: 'localhost:4330', CREATOR_LLM_SECRET: SECRET },
+      { CREATOR_LLM: `${SERVICE}/?key=1`, CREATOR_LLM_SECRET: SECRET },
+      { CREATOR_LLM: SERVICE },
+      { CREATOR_LLM: SERVICE, CREATOR_LLM_SECRET: 'made-up-forward-secret-00000000' },
+    ].forEach((env) => {
       ['GET', 'POST'].forEach((method) => {
         it(`answers a ${method} with 404 and asks nothing with ${JSON.stringify(env)}`, async () => {
           const { res, fetched } = await forward('/.creator/llm/overlay.js', { env, method });
@@ -272,7 +284,7 @@ describe('the creator forward', () => {
 
   describe('a request that says it comes from another origin', () => {
     [
-      ['sec-fetch-site: cross-site', { 'sec-fetch-site': 'cross-site', origin: 'https://evil.example' }],
+      ['sec-fetch-site: cross-site', { 'sec-fetch-site': 'cross-site', origin: 'https://other.example' }],
       ['sec-fetch-site: same-site', { 'sec-fetch-site': 'same-site', origin: 'https://da.live' }],
       ['sec-fetch-site: cross-site with our own origin', { 'sec-fetch-site': 'cross-site', origin: PAGE }],
       // a link opened by the author, typed in, or followed from a bookmark
@@ -494,7 +506,7 @@ describe('the creator forward', () => {
       ['other=1; auth_token=b', 'Bearer b'],
       ['AUTH_TOKEN=a; auth_token=b', 'Bearer b'],
     ].forEach(([cookie, authorization]) => {
-      it(`passes on Cookie: ${cookie} with ${authorization}`, async () => {
+      it(`sends ${authorization} from Cookie: ${cookie}, without sending the cookie`, async () => {
         const { res, fetched } = await forward('/.creator/llm/api/x', {
           headers: { cookie, 'sec-fetch-site': 'same-origin' },
         });
@@ -502,6 +514,7 @@ describe('the creator forward', () => {
         assert.strictEqual(res.status, 200);
         assert.strictEqual(fetched.length, 1);
         assert.strictEqual(fetched[0].request.headers.get('authorization'), authorization);
+        assert.strictEqual(fetched[0].request.headers.get('cookie'), null);
       });
     });
   });
@@ -518,8 +531,8 @@ describe('the creator forward', () => {
       '/.creator/llm/%zz',
       '/.creator/llm/api/x%',
       // a service that decodes once more would read these as another host or a step up
-      '/.creator/llm/%2F%2Fevil.example/x',
-      '/.creator/llm/%2Fevil.example/x',
+      '/.creator/llm/%2F%2Fother.example/x',
+      '/.creator/llm/%2Fother.example/x',
       '/.creator/llm/api/%2fx',
       '/.creator/llm/%252e%252e%252f',
       '/.creator/llm/%252E%252E%252Fadmin',
@@ -568,7 +581,7 @@ describe('the creator forward', () => {
     ].forEach((path) => {
       it(`refuses a path ${JSON.stringify(path)} that would leave the setting's path with 400`, async () => {
         const { res, fetched } = await forward('/.creator/llm/x', {
-          env: { CREATOR_LLM: `${SERVICE}/v1` },
+          env: { CREATOR_LLM: `${SERVICE}/v1`, CREATOR_LLM_SECRET: SECRET },
           daCtx: { path },
         });
 
@@ -706,8 +719,7 @@ describe('the creator forward', () => {
       assert.strictEqual(fetched.length, 0);
     });
 
-    // a dozen requests that say 4 MB and then send nothing would otherwise hold 48 MB for the
-    // whole time limit
+    // a declared length reserves nothing before bytes arrive
     it('reserves no memory on the word of its content-length', async () => {
       const { stream } = streamedBody({ stalls: true });
       const { result: { res, fetched }, lengths } = await largeAllocations(() => forward('/.creator/llm/api/x', {
@@ -789,7 +801,9 @@ describe('the creator forward', () => {
       [SERVICE, '/.creator/llm/api/v1.2/a..b', 'http://localhost:4330/api/v1.2/a..b'],
     ].forEach(([setting, path, expected]) => {
       it(`sends a GET of ${path} to ${expected} with the service at ${setting}`, async () => {
-        const { fetched } = await forward(path, { env: { CREATOR_LLM: setting } });
+        const { fetched } = await forward(path, {
+          env: { CREATOR_LLM: setting, CREATOR_LLM_SECRET: SECRET },
+        });
 
         assert.strictEqual(fetched.length, 1);
         assert.strictEqual(fetched[0].request.method, 'GET');
@@ -802,12 +816,21 @@ describe('the creator forward', () => {
         method: 'POST',
         headers: { ...AUTH, 'content-type': 'application/json' },
         body: '{"say":"make it blue"}',
-        env: { CREATOR_LLM: `${SERVICE}/v1` },
+        env: { CREATOR_LLM: `${SERVICE}/v1`, CREATOR_LLM_SECRET: SECRET },
       });
 
       assert.strictEqual(fetched[0].request.method, 'POST');
       assert.strictEqual(fetched[0].request.url, 'http://localhost:4330/v1/api/chat?session=1');
       assert.strictEqual(await fetched[0].request.text(), '{"say":"make it blue"}');
+    });
+
+    it('removes every sls parameter and leaves every other query part in its order', async () => {
+      const { fetched } = await forward('/.creator/llm/api/chat?first=1&sls=one&encoded=%2F&sls&last=3');
+
+      assert.strictEqual(
+        fetched[0].request.url,
+        'http://localhost:4330/api/chat?first=1&encoded=%2F&last=3',
+      );
     });
 
     it('takes the path after /{org}/{site} on localhost', async () => {
@@ -837,7 +860,7 @@ describe('the creator forward', () => {
   describe('what is sent', () => {
     const sentHeaders = (fetched) => Object.fromEntries(fetched[0].request.headers);
 
-    it('sends the token from the authorization header, accept and content-type, and nothing else', async () => {
+    it('sets the token and forwarding secret, passes the allowed page headers, and nothing else', async () => {
       const { fetched } = await forward('/.creator/llm/api/x', {
         method: 'POST',
         body: '{}',
@@ -846,6 +869,9 @@ describe('the creator forward', () => {
           accept: 'text/event-stream',
           'content-type': 'application/json',
           cookie: 'auth_token=from-cookie; site_token=s; other=o',
+          'x-sl-confirmed': '1',
+          'x-sl-forwarded': 'from-the-page',
+          'x-sl-session': 'from-the-page',
           origin: PAGE,
           referer: `${PAGE}/products/?creator`,
           'sec-fetch-site': 'same-origin',
@@ -862,15 +888,40 @@ describe('the creator forward', () => {
         accept: 'text/event-stream',
         authorization: 'Bearer from-header',
         'content-type': 'application/json',
+        'x-sl-confirmed': '1',
+        'x-sl-forwarded': SECRET,
       });
+      assert.strictEqual(
+        fetched[0].request.headers.get('x-sl-forwarded'),
+        SECRET,
+        'the service secret replaces the value from the page',
+      );
     });
 
-    it('sends the token from the auth_token cookie, and not the cookie', async () => {
+    it('passes the joined value when the page sends x-sl-confirmed twice', async () => {
+      const headers = new Headers(AUTH);
+      headers.append('x-sl-confirmed', 'first');
+      headers.append('x-sl-confirmed', 'second');
+
+      const { fetched } = await forward('/.creator/llm/api/x', { headers });
+
+      assert.strictEqual(fetched[0].request.headers.get('x-sl-confirmed'), 'first, second');
+      assert.notStrictEqual(fetched[0].request.headers.get('x-sl-confirmed'), '1');
+    });
+
+    it('sends the token from the auth_token cookie and the secret, but no cookie or confirmation', async () => {
       const { fetched } = await forward('/.creator/llm/api/x', {
-        headers: { cookie: 'site_token=s; auth_token=from-cookie', 'sec-fetch-site': 'same-origin' },
+        headers: {
+          cookie: 'site_token=s; auth_token=from-cookie',
+          'sec-fetch-site': 'same-origin',
+          'x-sl-session': 'from-the-page',
+        },
       });
 
-      assert.deepStrictEqual(sentHeaders(fetched), { authorization: 'Bearer from-cookie' });
+      assert.deepStrictEqual(sentHeaders(fetched), {
+        authorization: 'Bearer from-cookie',
+        'x-sl-forwarded': SECRET,
+      });
     });
   });
 
@@ -891,6 +942,7 @@ describe('the creator forward', () => {
             'access-control-allow-origin': '*',
             'access-control-allow-credentials': 'true',
             'x-powered-by': 'service',
+            'x-service-secret': SECRET,
           },
         }),
       });
@@ -901,6 +953,17 @@ describe('the creator forward', () => {
         ...ANSWER_HEADERS,
       });
       assert.strictEqual(await res.text(), '{"id":1}');
+    });
+
+    it('puts the secret in neither a refusal nor its headers', async () => {
+      const { res } = await forward('/.creator/llm/api/x', {
+        headers: { 'sec-fetch-site': 'same-origin' },
+      });
+
+      assert.strictEqual(res.status, 401);
+      const body = await res.text();
+      assert.ok(!body.includes(SECRET));
+      assert.ok(!JSON.stringify(Object.fromEntries(res.headers)).includes(SECRET));
     });
 
     it('is not kept by a cache when the service sends no cache-control', async () => {
@@ -951,11 +1014,22 @@ describe('the creator forward', () => {
     });
 
     it('answers 502 when the service cannot be reached', async () => {
-      const { res } = await forward('/.creator/llm/api/x', {
-        service: () => { throw new TypeError('fetch failed'); },
-      });
+      const warnings = [];
+      const { warn } = console;
+      console.warn = (message) => warnings.push(message);
+      try {
+        const { res } = await forward('/.creator/llm/api/x', {
+          service: () => { throw new TypeError('fetch failed'); },
+        });
 
-      await assertRefusal(res, 502);
+        const body = await assertRefusal(res, 502);
+        assert.ok(!JSON.stringify(body).includes(SECRET));
+        assert.ok(!JSON.stringify(Object.fromEntries(res.headers)).includes(SECRET));
+      } finally {
+        console.warn = warn;
+      }
+      assert.strictEqual(warnings.length, 1);
+      assert.ok(!warnings[0].includes(SECRET));
     });
   });
 

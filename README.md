@@ -42,21 +42,41 @@ exception is a site that does not exist: `?creator&quick-edit` there gets the qu
 as before.
 
 The `CREATOR_LLM` setting is the address of the creator's service, for example
-`http://localhost:4330`. It may have a path. `npm run dev` sets it. Without it the mode is off,
-and so it is when the setting is not usable: when it is not an `http:` or `https:` address, or
-when it has a query, a fragment, a user name or a password, which the forward's address would
-drop. A setting that is not usable is logged with `console.error`, once for each request that
-reaches the handlers; not for `/favicon.ico`, `/robots.txt` and `/.rum/…`, which the worker
-answers before. While
-the mode is off, no request is answered differently than without the creator: `?creator`
-changes nothing, and an address under `/.creator/` is read as any other.
+`http://localhost:4330`. It may have a path. `CREATOR_LLM_SECRET` is the secret the worker sends
+to that service. It has 32 to 256 characters, all from `A-Z`, `a-z`, `0-9`, `.`, `_`, `~`, `+`,
+`/`, `=`, and `-`. For `npm run dev`, keep it in `.dev.vars.dev`, which is covered by the ignored
+`.dev.vars*` pattern. Wrangler warns when the entry is missing, and the creator stays off. For a
+stage deployment, set it with `npx wrangler secret put CREATOR_LLM_SECRET --env stage`; for the
+default environment, omit `--env stage`. The mode is on in an environment only when
+`CREATOR_LLM` is set there too.
+
+The mode is on only with both settings. It is off when `CREATOR_LLM` is missing or is not usable:
+when it is not an `https:` address, except that `http:` is accepted for `localhost`, `127.0.0.1`
+and `[::1]`, or when it has a query, a fragment, a user name or a password, which the forward's
+address would drop. It is also off when `CREATOR_LLM_SECRET` is missing, shorter than 32
+characters, longer than 256 characters, or has another character. A setting that is present but
+not usable, or a missing secret for a usable service, is logged with `console.error`, once for
+each request that reaches the handlers; not for `/favicon.ico`, `/robots.txt` and `/.rum/…`,
+which the worker answers before. While the mode is off, no request is answered differently than
+without the creator: `?creator` changes nothing, and an address under `/.creator/` is read as any
+other.
 
 The layer adds two scripts at the end of the body. The first sets `window.__SL_PAGE_URL` to
 the address on the preview host of the document that was read (lower-case in its path, and an
 `index` as its folder; on localhost, the org and site keep the case that was typed), and adds
 `?creator` to links (`a` and `area`) to other pages of the same origin,
 so the mode stays on. The second loads the overlay from `/.creator/llm/overlay.js`. On
-localhost, these addresses start with `/{org}/{site}`.
+localhost, these addresses start with `/{org}/{site}`. Its `data-auth` is `forwarded`.
+
+A site can provide a second site named `{site}-creator` for creator changes.
+On `main`, when the page's site does not use the source bus, the overlay uses the second site if it
+exists, does not use the source bus and reads the same DA folder as the page's site; both sites name
+the owner and repository of their code, and those pairs differ; and the second site has a
+`head.html` that is not empty. Otherwise the page's own site is used. If the lookup of the second
+site fails, the failure is logged as a warning and the page's own site is used. The overlay receives
+the second site's preview address for the current page.
+The rendered page, its head and code, and the creator service forward still belong to the original
+site.
 
 While the mode is on, every address under `/.creator/` belongs to the creator as the store
 reads it: first decoded, then lower-cased, then without empty segments. This includes
@@ -66,11 +86,15 @@ is not the creator's. What is decoded is the store's path of the request (`daCtx
 lower-cased, without empty segments, with `index` for a folder and `.html` for a name without
 a dot). So `/.creator/` (store path `/.creator/index.html`) is the creator's, and
 `/.creator%2f` (it decodes to `/.creator`) is left to the store. The worker forwards only
-`/.creator/llm/{rest}?{query}`, exactly so, to `{CREATOR_LLM}/{rest}?{query}`. It sends the
-method, the body of a `POST`, `accept`, `content-type`, and the author's token as
-`authorization`. It sends no cookie and no other header, does not follow redirects, and asks
-the runtime not to cache at all (`cf: { cacheTtlByStatus: { '100-599': -1 } }`; `cacheTtl`, even
-0, would make it cache whatever the answer's headers say). It passes back the status, the service's
+`/.creator/llm/{rest}?{query}` to `{CREATOR_LLM}/{rest}?{query}`, after removing every `sls`
+parameter and leaving every other query parameter in its order. It sends the method, the body of
+a `POST`, `accept`, `content-type`, and the token from the request's `authorization` header, or
+from its `auth_token` cookie when there is no such header, as `authorization`. It sends
+`CREATOR_LLM_SECRET` as `x-sl-forwarded`. When the page sends `x-sl-confirmed`, it passes that
+header on unchanged. It sends no cookie and no other header; in particular, it does not pass on
+the page's `x-sl-forwarded` or `x-sl-session`. It does not follow redirects, and asks the runtime
+not to cache at all (`cf: { cacheTtlByStatus: { '100-599': -1 } }`; `cacheTtl`, even 0, would make
+it cache whatever the answer's headers say). It passes back the status, the service's
 `content-type` and the body as a stream; no other header of the service. Every answer of the
 forward carries `cache-control: no-store`, `x-content-type-options: nosniff`,
 `content-security-policy: sandbox` and `cross-origin-resource-policy: same-origin`.
@@ -94,8 +118,7 @@ It refuses, with a JSON `{ "error": "…" }`:
   The rule goes by `sec-fetch-mode` alone. A link's `ping` is `no-cors` and is refused. So is
   `navigator.sendBeacon` with a body of a type a form can send (a string, a `Blob` of
   `text/plain`). A script sends with `fetch` instead (`keepalive: true` when the page goes away;
-  a browser allows 64 KiB for such bodies), or with a beacon whose `Blob` has another type,
-  such as `application/json`.
+  a browser allows 64 KiB for such bodies).
 - a request without a token (401),
 - a request whose token comes from the cookie unless exactly one cookie is named `auth_token`
   and it names the token being forwarded (400); cookie names are case-sensitive, and the body
@@ -111,22 +134,6 @@ It refuses, with a JSON `{ "error": "…" }`:
   (400),
 - a service that cannot be reached, sends no headers within 30 seconds, or redirects (502).
 
-What is open:
-
-- The mode can be started by a link: `?creator` is only a parameter, as `?quick-edit` is. The
-  overlay must not act on load.
-- A request to the service that is waiting for its answer's headers is not ended when the page
-  goes away.
-- The forward does not check that the token is valid; the service does.
-- A browser that sends no fetch metadata (Safari before 16.4, Firefox before 90) cannot use the
-  creator: a token from its cookie is refused without `sec-fetch-site`.
-- The forward cannot tell the overlay from anything else in a page of the same origin. Any
-  script that runs there, including the site's own code, can use the forward as the overlay
-  does. Any element there, such as an image in a document, can make a `GET` through it with the
-  reader's token. The service must not change anything on a `GET`.
-- When the store's answer was redirected, `window.__SL_PAGE_URL` names the page that was asked
-  for, not the one that was composed.
-
 ## Developing locally
 
 ### Run
@@ -136,6 +143,11 @@ Prerequisites:
 This worker performs all content operations via [da-admin](https://github.com/adobe/da-admin). For local development, you will also need to check out and run da-admin locally.
 
 One read of config.aem.page, pipeline scope, answers existence, head.html and `contentSource`. Its type or url names the store.
+
+A site's documents are read from and saved to the DA folder named by its content source only when
+that source has the form `https://content.da.live/{org}/{site}`, with an optional trailing slash and
+only lower-case letters, digits and hyphens in the org and site. Any other source leaves the site's
+own `{org}/{site}` folder. This lets two sites share one content folder while keeping separate code.
 
 The config service needs a shared secret, so local development points at `dev/lookup-shim.js` instead. Add the org and site to its `SITES` table. A site missing from the table is answered 404. A source url on api.aem.live reads as source-bus, and the table ships one site of each kind, `org/site` and `org/sourcebus`, so both branches can be driven locally.
 

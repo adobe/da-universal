@@ -51,8 +51,8 @@ export default {
     const daCtx = getDaCtx(req);
 
     // a setting that is there but not used would otherwise leave the creator off without a word
-    const { unusable } = readCreatorSetting(env);
-    if (unusable) console.error(`CREATOR_LLM ${unusable}, so the creator is off`);
+    const { setting, unusable } = readCreatorSetting(env);
+    if (unusable) console.error(`${setting} ${unusable}, so the creator is off`);
 
     let resp;
     try {

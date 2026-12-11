@@ -21,6 +21,9 @@ import * as creator from '../../src/utils/creator.js';
 
 const PAGE = 'https://main--mysite--myorg.aem.page/products/';
 const API = 'https://main--mysite--myorg.ue.da.live/.creator/llm';
+const SECRET = 'made-up-forward-secret-000000000';
+const LONGEST_SECRET = SECRET.padEnd(256, '0');
+const TOO_LONG_SECRET = SECRET.padEnd(257, '0');
 // the name the overlay reads the page's address from
 const PAGE_URL_GLOBAL = '__SL_PAGE_URL';
 
@@ -37,17 +40,40 @@ const scriptText = (node) => node.children.map((c) => c.value).join('');
 
 describe('creator layer', () => {
   describe('the setting', () => {
-    ['http://localhost:4330', 'https://creator.example/api/'].forEach((value) => {
+    [
+      'http://localhost:4330',
+      'http://127.0.0.1:4330',
+      'http://[::1]:4330',
+      'https://creator.example/api/',
+    ].forEach((value) => {
       it(`reads ${value} as the service`, () => {
-        const service = creator.getCreatorService({ CREATOR_LLM: value });
+        const service = creator.getCreatorService({
+          CREATOR_LLM: value,
+          CREATOR_LLM_SECRET: SECRET,
+        });
         assert.strictEqual(service.href, new URL(value).href);
       });
+    });
+
+    it('does not use an http service away from this computer, and says why', () => {
+      const setting = creator.readCreatorSetting({
+        CREATOR_LLM: 'http://creator.example/api/',
+        CREATOR_LLM_SECRET: SECRET,
+      });
+
+      assert.strictEqual(setting.service, undefined);
+      assert.strictEqual(setting.setting, 'CREATOR_LLM');
+      assert.match(setting.unusable, /https:/);
+      assert.doesNotMatch(setting.unusable, /creator\.example/);
     });
 
     // eslint-disable-next-line no-script-url
     [undefined, '', 'localhost:4330', 'ftp://creator.example', 'javascript:alert(1)', 'not a url'].forEach((value) => {
       it(`reads ${JSON.stringify(value)} as no service`, () => {
-        assert.strictEqual(creator.getCreatorService({ CREATOR_LLM: value }), undefined);
+        assert.strictEqual(creator.getCreatorService({
+          CREATOR_LLM: value,
+          CREATOR_LLM_SECRET: SECRET,
+        }), undefined);
       });
     });
 
@@ -62,8 +88,9 @@ describe('creator layer', () => {
       ['a password only', 'http://:qux9@localhost:4330'],
     ].forEach(([what, value]) => {
       it(`reads a setting with ${what} as no service, and says why`, () => {
-        assert.strictEqual(creator.getCreatorService({ CREATOR_LLM: value }), undefined);
-        const { service, unusable } = creator.readCreatorSetting({ CREATOR_LLM: value });
+        const env = { CREATOR_LLM: value, CREATOR_LLM_SECRET: SECRET };
+        assert.strictEqual(creator.getCreatorService(env), undefined);
+        const { service, unusable } = creator.readCreatorSetting(env);
         assert.strictEqual(service, undefined);
         assert.ok(typeof unusable === 'string' && unusable.length > 0);
         assert.ok(!/zork|qux9|key/.test(unusable), 'the setting itself is not repeated');
@@ -75,7 +102,10 @@ describe('creator layer', () => {
       ['not an http address', 'ftp://creator.example'],
     ].forEach(([what, value]) => {
       it(`says why a setting that is ${what} is not used`, () => {
-        const { service, unusable } = creator.readCreatorSetting({ CREATOR_LLM: value });
+        const { service, unusable } = creator.readCreatorSetting({
+          CREATOR_LLM: value,
+          CREATOR_LLM_SECRET: SECRET,
+        });
         assert.strictEqual(service, undefined);
         assert.ok(typeof unusable === 'string' && unusable.length > 0);
       });
@@ -93,14 +123,81 @@ describe('creator layer', () => {
       ['https://creator.example/?a#b', /query/],
     ].forEach(([value, reason]) => {
       it(`says what ${value} has that is not used`, () => {
-        assert.match(creator.readCreatorSetting({ CREATOR_LLM: value }).unusable, reason);
+        assert.match(creator.readCreatorSetting({
+          CREATOR_LLM: value,
+          CREATOR_LLM_SECRET: SECRET,
+        }).unusable, reason);
       });
     });
 
-    it('reads a usable setting with nothing to say', () => {
-      const { service, unusable } = creator.readCreatorSetting({ CREATOR_LLM: 'http://localhost:4330/v1/' });
+    it('reads usable service and secret settings with nothing to say', () => {
+      const { service, secret, unusable } = creator.readCreatorSetting({
+        CREATOR_LLM: 'http://localhost:4330/v1/',
+        CREATOR_LLM_SECRET: SECRET,
+      });
       assert.strictEqual(service.href, 'http://localhost:4330/v1/');
+      assert.strictEqual(secret, SECRET);
       assert.strictEqual(unusable, undefined);
+    });
+
+    [
+      ['missing', undefined, /missing/],
+      ['empty', '', /missing/],
+      ['31 characters', 'made-up-forward-secret-00000000', /shorter than 32 characters/],
+      ['a comma', 'made-up-forward-secret-00000000,', /character it cannot have/],
+      ['a space', 'made-up-forward-secret-00000000 ', /character it cannot have/],
+      ['a character outside ASCII', 'made-up-forward-secret-00000000é', /character it cannot have/],
+      ['a line break at the end', `${SECRET}\n`, /character it cannot have/],
+      ['257 characters', TOO_LONG_SECRET, /longer than 256 characters/],
+    ].forEach(([what, value, reason]) => {
+      it(`does not use a service with a secret that is ${what}, and says why without repeating it`, () => {
+        const setting = creator.readCreatorSetting({
+          CREATOR_LLM: 'http://localhost:4330',
+          CREATOR_LLM_SECRET: value,
+        });
+
+        assert.strictEqual(setting.service, undefined);
+        assert.strictEqual(setting.secret, undefined);
+        assert.strictEqual(setting.setting, 'CREATOR_LLM_SECRET');
+        assert.match(setting.unusable, reason);
+        if (value) assert.ok(!setting.unusable.includes(value));
+      });
+    });
+
+    it('uses a secret of exactly 32 allowed characters', () => {
+      const setting = creator.readCreatorSetting({
+        CREATOR_LLM: 'http://localhost:4330',
+        CREATOR_LLM_SECRET: SECRET,
+      });
+
+      assert.strictEqual(SECRET.length, 32);
+      assert.strictEqual(setting.service.href, 'http://localhost:4330/');
+      assert.strictEqual(setting.secret, SECRET);
+    });
+
+    it('uses a secret of exactly 256 allowed characters', () => {
+      const setting = creator.readCreatorSetting({
+        CREATOR_LLM: 'http://localhost:4330',
+        CREATOR_LLM_SECRET: LONGEST_SECRET,
+      });
+
+      assert.strictEqual(LONGEST_SECRET.length, 256);
+      assert.strictEqual(setting.service.href, 'http://localhost:4330/');
+      assert.strictEqual(setting.secret, LONGEST_SECRET);
+    });
+
+    it('uses every punctuation character in the secret grammar', () => {
+      const secret = 'made-up.forward_secret~with+slash/equals=-000000';
+      const setting = creator.readCreatorSetting({
+        CREATOR_LLM: 'http://localhost:4330',
+        CREATOR_LLM_SECRET: secret,
+      });
+
+      ['.', '_', '~', '+', '/', '=', '-'].forEach((character) => {
+        assert.ok(secret.includes(character));
+      });
+      assert.strictEqual(setting.service.href, 'http://localhost:4330/');
+      assert.strictEqual(setting.secret, secret);
     });
   });
 
@@ -121,7 +218,7 @@ describe('creator layer', () => {
           src: `${apiBase}/overlay.js`,
           dataApi: apiBase,
           dataMode: 'viewer',
-          dataAuth: 'host',
+          dataAuth: 'forwarded',
         });
       });
     });
@@ -249,6 +346,111 @@ describe('creator layer', () => {
     });
   });
 
+  describe('the site the overlay works on', () => {
+    const env = {
+      AEM_API: 'https://api.aem.live',
+      HLX_CONFIG_SERVICE: 'https://config.example',
+      HLX_CONFIG_SERVICE_TOKEN: 'token',
+    };
+    const daCtx = { org: 'org', site: 'site', ref: 'main' };
+    const pageSite = {
+      exists: true,
+      onSourceBus: false,
+      org: 'content-org',
+      site: 'content-site',
+      code: { owner: 'page-owner', repo: 'page-repo' },
+    };
+    const ownSite = { org: 'org', site: 'site', ref: 'main' };
+    const creatorSite = { org: 'org', site: 'site-creator', ref: 'main' };
+    const config = (contentSource) => new Response(JSON.stringify({
+      contentSource,
+      owner: 'creator-owner',
+      repo: 'creator-repo',
+      head: { html: '<head></head>' },
+    }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+
+    afterEach(() => {
+      delete globalThis.fetch;
+    });
+
+    it('uses the second site when both sites read the same DA folder', async () => {
+      globalThis.fetch = async (url) => {
+        assert.strictEqual(
+          String(url),
+          'https://config.example/main--site-creator--org/config.json?scope=pipeline',
+        );
+        return config({
+          type: 'markup',
+          url: 'https://content.da.live/content-org/content-site',
+        });
+      };
+
+      const actual = await creator.getCreatorSite?.(env, daCtx, pageSite);
+
+      assert.deepStrictEqual(actual, creatorSite);
+    });
+
+    [
+      ['does not exist', () => new Response('', { status: 404 }), pageSite],
+      ['reads another DA folder', () => config({
+        type: 'markup',
+        url: 'https://content.da.live/another-org/another-site',
+      }), pageSite],
+      ['is on the source bus', () => config({ type: 'sourcebus' }), pageSite],
+      ['shares a DA folder with a page on the source bus', () => config({
+        type: 'markup',
+        url: 'https://content.da.live/content-org/content-site',
+      }), { ...pageSite, onSourceBus: true }],
+    ].forEach(([condition, answer, page]) => {
+      it(`uses the page's own site when the second site ${condition}`, async () => {
+        globalThis.fetch = async () => answer();
+
+        const actual = await creator.getCreatorSite?.(env, daCtx, page);
+
+        assert.deepStrictEqual(actual, ownSite);
+      });
+    });
+
+    it('uses the page site without a lookup when the ref is not main', async () => {
+      let lookups = 0;
+      globalThis.fetch = async () => {
+        lookups += 1;
+        return new Response('', { status: 404 });
+      };
+
+      const actual = await creator.getCreatorSite?.(env, { ...daCtx, ref: 'feature' }, pageSite);
+
+      assert.deepStrictEqual(actual, { ...ownSite, ref: 'feature' });
+      assert.strictEqual(lookups, 0);
+    });
+
+    [
+      ['401', async () => new Response('', { status: 401 })],
+      ['500', async () => new Response('', { status: 500 })],
+      ['a timeout', async () => { throw new DOMException('timed out', 'TimeoutError'); }],
+    ].forEach(([condition, answer]) => {
+      it(`uses the page site and warns once when the second lookup answers ${condition}`, async () => {
+        const warnings = [];
+        const { warn } = console;
+        console.warn = (message) => warnings.push(message);
+        globalThis.fetch = answer;
+
+        let actual;
+        try {
+          actual = await creator.getCreatorSite?.(env, daCtx, pageSite);
+        } finally {
+          console.warn = warn;
+        }
+
+        assert.deepStrictEqual(actual, ownSite);
+        assert.strictEqual(warnings.length, 1);
+      });
+    });
+  });
+
   describe('the address of the page', () => {
     const pageUrl = (url) => {
       const daCtx = getDaCtx(new Request(url));
@@ -282,9 +484,9 @@ describe('creator layer', () => {
     });
 
     [
-      'https://main--mysite--myorg.aem.page/a</script><script>window.pwned=1</script>',
+      'https://main--mysite--myorg.aem.page/a</script><script>window.marker=1</script>',
       'https://main--mysite--myorg.aem.page/a<!--<script>',
-      'https://main--mysite--myorg.aem.page/a"; window.pwned=1; "',
+      'https://main--mysite--myorg.aem.page/a"; window.marker=1; "',
       "https://main--mysite--myorg.aem.page/a'\\",
       'https://main--mysite--myorg.aem.page/a\u2028b\u2029c</SCRIPT >',
     ].forEach((address) => {
@@ -299,7 +501,7 @@ describe('creator layer', () => {
         context.window = context;
         vm.runInNewContext(text, context);
         assert.strictEqual(context.window[PAGE_URL_GLOBAL], address);
-        assert.strictEqual(context.window.pwned, undefined);
+        assert.strictEqual(context.window.marker, undefined);
       });
     });
   });

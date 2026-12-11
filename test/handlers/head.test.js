@@ -734,7 +734,10 @@ describe('HEAD handler and the creator forward', () => {
       ['/.creator/llm/sheet.json', { store: 1, proxy: 1 }],
     ].forEach(([path, asked]) => {
       it(`answers HEAD ${path} with 405 and no body, and asks nothing, on ${where}`, async () => {
-        const res = await head(`${base}${path}`, { CREATOR_LLM: 'http://localhost:4330' });
+        const res = await head(`${base}${path}`, {
+          CREATOR_LLM: 'http://localhost:4330',
+          CREATOR_LLM_SECRET: 'made-up-forward-secret-000000000',
+        });
 
         assert.strictEqual(res.status, 405);
         assert.strictEqual(res.headers.get('Allow'), 'GET, POST');

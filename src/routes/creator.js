@@ -11,7 +11,7 @@
  */
 
 import { daResp } from '../responses/index.js';
-import { CREATOR_API_PATH, getCreatorService } from '../utils/creator.js';
+import { CREATOR_API_PATH, getCreatorService, readCreatorSetting } from '../utils/creator.js';
 
 const CREATOR_PREFIX = '/.creator/';
 const FORWARD_PREFIX = `${CREATOR_API_PATH}/`;
@@ -20,7 +20,7 @@ const MAX_BODY_BYTES = 4 * 1024 * 1024;
 // for the body of a request to arrive, and for the service's answer's headers
 const TIME_LIMIT_MS = 30_000;
 const ALLOW = 'GET, POST';
-const REQUEST_HEADERS = ['accept', 'content-type'];
+const REQUEST_HEADERS = ['accept', 'content-type', 'x-sl-confirmed'];
 // the only header of the service's answer that is passed back
 const RESPONSE_HEADER = 'content-type';
 // on every answer of the forward. They do nothing to a script, a JSON answer or an event stream
@@ -137,6 +137,15 @@ function serviceAddress(service, rest, search) {
   return target;
 }
 
+function withoutSls(search) {
+  if (!search) return '';
+  const kept = search.slice(1).split('&').filter((part) => {
+    const name = new URLSearchParams(part).keys().next().value;
+    return name !== 'sls';
+  });
+  return kept.length ? `?${kept.join('&')}` : '';
+}
+
 /**
  * Reads the body within the time limit, in chunks as they come, up to the limit, and joins them
  * once at the end, so the peak is about twice the body. A content-length over the limit is
@@ -231,9 +240,9 @@ async function fetchWithin(ms, url, init) {
 export async function handleCreatorRequest({
   req, env, daCtx, headersTimeoutMs = TIME_LIMIT_MS, bodyTimeoutMs = TIME_LIMIT_MS,
 }) {
-  const service = getCreatorService(env);
+  const { service, secret } = readCreatorSetting(env);
   // a name without a site has no page that could ask
-  if (!service || !daCtx.site || !daCtx.path.startsWith(FORWARD_PREFIX)) {
+  if (!service || !secret || !daCtx.site || !daCtx.path.startsWith(FORWARD_PREFIX)) {
     return refuse(req, 404, 'There is nothing at this address.');
   }
   if (req.method !== 'GET' && req.method !== 'POST') {
@@ -257,10 +266,14 @@ export async function handleCreatorRequest({
   }
 
   const rest = daCtx.path.slice(FORWARD_PREFIX.length);
-  const target = !leavesService(rest) && serviceAddress(service, rest, new URL(req.url).search);
+  const search = withoutSls(new URL(req.url).search);
+  const target = !leavesService(rest) && serviceAddress(service, rest, search);
   if (!target) return refuse(req, 400, 'This address is not allowed.');
 
-  const headers = new Headers({ authorization: daCtx.authToken });
+  const headers = new Headers({
+    authorization: daCtx.authToken,
+    'x-sl-forwarded': secret,
+  });
   REQUEST_HEADERS.forEach((name) => {
     const value = req.headers.get(name);
     if (value !== null) headers.set(name, value);

@@ -27,16 +27,40 @@ describe('getStore', () => {
       assert.strictEqual(store.url.toString(), 'https://api.aem.live/org/sites/site/source/media/holiday.png');
     });
 
-    it('builds a legacy url under DA_ADMIN from the lowercased source path', () => {
-      const store = getStore(env, ctxFor('https://main--site--org.ue.da.live/Folder/Doc'), false);
+    it('keeps today\'s da-admin address for an ordinary site', () => {
+      const store = getStore(
+        env,
+        ctxFor('https://main--site--org.ue.da.live/Folder/Doc'),
+        false,
+        'org',
+        'site',
+      );
 
       assert.strictEqual(store.url.toString(), 'https://admin.da.live/source/org/site/folder/doc.html');
+    });
+
+    it('builds the da-admin address from the folder named by the lookup', () => {
+      const store = getStore(
+        env,
+        ctxFor('https://main--second--acme.ue.da.live/Folder/Doc'),
+        false,
+        'acme',
+        'first',
+      );
+
+      assert.strictEqual(store.url.toString(), 'https://admin.da.live/source/acme/first/folder/doc.html');
     });
 
     // helix-api-service refuses a source url naming another org or site, so the request's own org
     // and site are the only base it can have
     it('builds the source-bus url from the request\'s own org and site', () => {
-      const store = getStore(env, ctxFor('https://main--other--shared.ue.da.live/folder/doc'), true);
+      const store = getStore(
+        env,
+        ctxFor('https://main--other--shared.ue.da.live/folder/doc'),
+        true,
+        'acme',
+        'first',
+      );
 
       assert.strictEqual(store.url.toString(), 'https://api.aem.live/shared/sites/other/source/folder/doc.html');
     });

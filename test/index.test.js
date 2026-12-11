@@ -226,6 +226,10 @@ describe('worker fetch handler', () => {
   // GET, HEAD and POST reach the forward through their handlers; the other methods do not have a
   // handler that knows the site, so the worker sends them there itself
   describe('a method other than GET, HEAD and POST on a creator address', () => {
+    const SETTING = {
+      CREATOR_LLM: 'http://localhost:4330',
+      CREATOR_LLM_SECRET: 'made-up-forward-secret-000000000',
+    };
     let worker;
 
     beforeEach(async () => {
@@ -251,7 +255,7 @@ describe('worker fetch handler', () => {
     ].forEach(([where, url]) => {
       ['OPTIONS', 'PUT', 'DELETE'].forEach((method) => {
         it(`answers ${method} with 405 on ${where}`, async () => {
-          const res = await send(method, url, { CREATOR_LLM: 'http://localhost:4330' });
+          const res = await send(method, url, SETTING);
 
           assert.strictEqual(res.status, 405);
           assert.strictEqual(res.headers.get('Allow'), 'GET, POST');
@@ -281,7 +285,7 @@ describe('worker fetch handler', () => {
 
       const res = await optionsWorker.fetch(new Request('https://main--site--org.ue.da.live/.creatorx/llm', {
         method: 'OPTIONS',
-      }), { CREATOR_LLM: 'http://localhost:4330' });
+      }), SETTING);
 
       assert.strictEqual(await res.text(), 'options-handled');
     });
@@ -290,7 +294,10 @@ describe('worker fetch handler', () => {
   // through the whole worker, so withCorsHeaders, which trusts some origins with credentials,
   // is on the way out
   describe('the creator forward through the worker', () => {
-    const env = { CREATOR_LLM: 'http://localhost:4330' };
+    const env = {
+      CREATOR_LLM: 'http://localhost:4330',
+      CREATOR_LLM_SECRET: 'made-up-forward-secret-000000000',
+    };
     let worker;
 
     beforeEach(async () => {
@@ -373,6 +380,8 @@ describe('worker fetch handler', () => {
   // counted and answers as itself; the creator's forward only records that it was entered. What
   // each request got before the creator was added is read off the code before it
   describe('a path under /.creator/ while the creator is off', () => {
+    const SECRET = 'made-up-forward-secret-000000000';
+    const TOO_LONG_SECRET = SECRET.padEnd(257, '0');
     const HOSTED = 'https://main--site--org.ue.da.live';
     const LOCAL = 'https://localhost:4712';
     const NO_SITE = 'https://da.live';
@@ -447,12 +456,59 @@ describe('worker fetch handler', () => {
     }), env);
 
     [
-      ['without the setting', {}, false],
-      ['with an empty setting', { CREATOR_LLM: '' }, false],
-      ['with a setting that has a query', { CREATOR_LLM: 'http://localhost:4330/?key=1' }, true],
-      ['with a setting that has a user name and a password', { CREATOR_LLM: 'http://zork:qux9@localhost:4330' }, true],
-      ['with a setting of another scheme', { CREATOR_LLM: 'ftp://localhost:4330' }, true],
-    ].forEach(([title, env, saysWhy]) => {
+      ['without the service setting', {}, undefined],
+      ['with an empty service setting', { CREATOR_LLM: '' }, undefined],
+      [
+        'with a service setting that has a query',
+        { CREATOR_LLM: 'http://localhost:4330/?key=1', CREATOR_LLM_SECRET: SECRET },
+        { setting: 'CREATOR_LLM', reason: /query/, hidden: /key=1/ },
+      ],
+      [
+        'with a service setting that has a user name and a password',
+        { CREATOR_LLM: 'http://zork:qux9@localhost:4330', CREATOR_LLM_SECRET: SECRET },
+        { setting: 'CREATOR_LLM', reason: /user name or a password/, hidden: /zork|qux9/ },
+      ],
+      [
+        'with a service setting of another scheme',
+        { CREATOR_LLM: 'ftp://localhost:4330', CREATOR_LLM_SECRET: SECRET },
+        { setting: 'CREATOR_LLM', reason: /http: or https:/, hidden: /ftp:/ },
+      ],
+      [
+        'with an http service setting away from this computer',
+        { CREATOR_LLM: 'http://creator.example', CREATOR_LLM_SECRET: SECRET },
+        { setting: 'CREATOR_LLM', reason: /https:/, hidden: /creator\.example/ },
+      ],
+      [
+        'without the secret setting',
+        { CREATOR_LLM: 'http://localhost:4330' },
+        { setting: 'CREATOR_LLM_SECRET', reason: /missing/ },
+      ],
+      [
+        'with a 31-character secret',
+        { CREATOR_LLM: 'http://localhost:4330', CREATOR_LLM_SECRET: 'made-up-forward-secret-00000000' },
+        { setting: 'CREATOR_LLM_SECRET', reason: /shorter than 32 characters/, hidden: /made-up|00000000|31/ },
+      ],
+      [
+        'with a 257-character secret',
+        { CREATOR_LLM: 'http://localhost:4330', CREATOR_LLM_SECRET: TOO_LONG_SECRET },
+        { setting: 'CREATOR_LLM_SECRET', reason: /longer than 256 characters/, hidden: /made-up|00000000|257/ },
+      ],
+      [
+        'with a comma in the secret',
+        { CREATOR_LLM: 'http://localhost:4330', CREATOR_LLM_SECRET: 'made-up-forward-secret-00000000,' },
+        { setting: 'CREATOR_LLM_SECRET', reason: /character it cannot have/, hidden: /made-up|00000000/ },
+      ],
+      [
+        'with a space in the secret',
+        { CREATOR_LLM: 'http://localhost:4330', CREATOR_LLM_SECRET: 'made-up-forward-secret-00000000 ' },
+        { setting: 'CREATOR_LLM_SECRET', reason: /character it cannot have/, hidden: /made-up|00000000/ },
+      ],
+      [
+        'with a non-ASCII character in the secret',
+        { CREATOR_LLM: 'http://localhost:4330', CREATOR_LLM_SECRET: 'made-up-forward-secret-00000000é' },
+        { setting: 'CREATOR_LLM_SECRET', reason: /character it cannot have/, hidden: /made-up|00000000|é/ },
+      ],
+    ].forEach(([title, env, log]) => {
       describe(title, () => {
         BEFORE.forEach(([method, url, before]) => {
           it(`answers ${method} ${url} as before and does not enter the creator`, async () => {
@@ -461,19 +517,20 @@ describe('worker fetch handler', () => {
             assert.strictEqual(res.status, before.status);
             assert.strictEqual(await res.text(), before.body);
             assert.deepStrictEqual(seen, before.routes);
-            assert.strictEqual(errors.length, saysWhy ? 1 : 0, errors.join('\n'));
+            assert.strictEqual(errors.length, log ? 1 : 0, errors.join('\n'));
           });
         });
 
-        if (saysWhy) {
-          it('says once for each request that CREATOR_LLM is not used, and not what it is', async () => {
+        if (log) {
+          it(`says once for each request why ${log.setting} is not used, and not what it is`, async () => {
             await send('GET', `${HOSTED}/products/`, env);
             await send('GET', `${HOSTED}/.creator/llm/overlay.js`, env);
 
             assert.strictEqual(errors.length, 2);
             errors.forEach((error) => {
-              assert.match(error, /CREATOR_LLM/);
-              assert.doesNotMatch(error, /zork|qux9|key=1|ftp:/);
+              assert.match(error, new RegExp(log.setting));
+              assert.match(error, log.reason);
+              if (log.hidden) assert.doesNotMatch(error, log.hidden);
             });
           });
         }
@@ -485,7 +542,10 @@ describe('worker fetch handler', () => {
       ['GET', 'HEAD', 'POST', 'OPTIONS', 'PUT'].forEach((method) => {
         [`${HOSTED}/.creator/llm/api/x`, `${LOCAL}/org/site/.creator/llm/api/x`, `${NO_SITE}/.creator/llm/api/x`].forEach((url) => {
           it(`enters the creator for ${method} ${url}, and says nothing`, async () => {
-            const res = await send(method, url, { CREATOR_LLM: 'http://localhost:4330' });
+            const res = await send(method, url, {
+              CREATOR_LLM: 'http://localhost:4330',
+              CREATOR_LLM_SECRET: SECRET,
+            });
 
             assert.strictEqual(res.status, 200);
             assert.deepStrictEqual(seen, ['creator']);
@@ -498,7 +558,10 @@ describe('worker fetch handler', () => {
       ['GET', 'POST'].forEach((method) => {
         [`${HOSTED}/.%63reator/llm/x`, `${LOCAL}/org/site/.%63reator/llm/x`].forEach((url) => {
           it(`enters the creator for ${method} ${url}, with an escaped letter`, async () => {
-            const res = await send(method, url, { CREATOR_LLM: 'http://localhost:4330' });
+            const res = await send(method, url, {
+              CREATOR_LLM: 'http://localhost:4330',
+              CREATOR_LLM_SECRET: SECRET,
+            });
 
             assert.strictEqual(res.status, 200);
             assert.deepStrictEqual(seen, ['creator']);
