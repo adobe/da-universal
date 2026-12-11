@@ -107,9 +107,16 @@ function addHeadingIds(bodyNode) {
  * @param {Object} aemCtx - The AEM context object.
  * @param {string} bodyHtmlStr - The stored body HTML fragment.
  * @param {string} headHtmlStr - The AEM head.html fragment.
+ * @param {Object} contentSource - The org and site of the DA folder holding the document.
  * @returns {Promise<import('hast').Root>} The composed (unserialized) document tree.
  */
-export async function composeHtml(daCtx, aemCtx, bodyHtmlStr, headHtmlStr) {
+export async function composeHtml(
+  daCtx,
+  aemCtx,
+  bodyHtmlStr,
+  headHtmlStr,
+  contentSource = daCtx,
+) {
   // get the HTML document tree
   const documentTree = fromHtml(`<html><head></head>${DEFAULT_HTML_TEMPLATE}</html>`);
 
@@ -140,7 +147,7 @@ export async function composeHtml(daCtx, aemCtx, bodyHtmlStr, headHtmlStr) {
   addHeadingIds(bodyNode);
 
   // rewrite content.da.live images to relative paths
-  makeImagesRelative(bodyNode, daCtx);
+  makeImagesRelative(bodyNode, contentSource);
 
   // rewrite icons
   rewriteIcons(bodyNode);

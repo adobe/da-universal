@@ -12,12 +12,17 @@
 import { empty503, get404, getRobots } from '../responses/index.js';
 import { handleAEMProxyRequest } from '../routes/aem-proxy.js';
 import { getCookie } from '../routes/cookie.js';
+import { handleCreatorRequest, isCreatorRequest } from '../routes/creator.js';
 import { daSourceGet } from '../routes/da-admin.js';
 import { isSheetQuery } from '../utils/sheet.js';
 import { UpstreamError } from '../utils/upstream.js';
 
 export default async function getHandler({ req, env, daCtx }) {
   const { path } = daCtx;
+
+  // when its settings enable this named site, the creator's addresses are its own whatever
+  // their extension
+  if (isCreatorRequest({ env, daCtx })) return handleCreatorRequest({ req, env, daCtx });
 
   if (!daCtx.site) return get404();
   if (path.startsWith('/favicon.ico')) return get404();

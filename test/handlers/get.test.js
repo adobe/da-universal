@@ -564,3 +564,158 @@ describe('GET handler resource reads', () => {
     assert.strictEqual(await res.text(), '');
   });
 });
+
+describe('GET handler and the creator forward', () => {
+  const SETTING = {
+    CREATOR_LLM: 'http://localhost:4330',
+    CREATOR_LLM_SECRET: 'made-up-forward-secret-000000000',
+    CREATOR_SITES: '*',
+  };
+  let getHandler;
+  let seen;
+
+  beforeEach(async () => {
+    seen = {
+      store: 0, proxy: 0, cookie: 0, fetched: [],
+    };
+    globalThis.fetch = async (input, init) => {
+      seen.fetched.push(new Request(input, init).url);
+      return new Response('/* overlay */', { headers: { 'content-type': 'text/javascript' } });
+    };
+    getHandler = (await esmock('../../src/handlers/get.js', {
+      '../../src/routes/da-admin.js': {
+        daSourceGet: async () => {
+          seen.store += 1;
+          return new Response('from the store');
+        },
+      },
+      '../../src/routes/aem-proxy.js': {
+        handleAEMProxyRequest: async () => {
+          seen.proxy += 1;
+          return new Response('from the preview host');
+        },
+      },
+      '../../src/routes/cookie.js': {
+        getCookie: async () => {
+          seen.cookie += 1;
+          return new Response('cookie set');
+        },
+      },
+    })).default;
+  });
+
+  afterEach(() => {
+    delete globalThis.fetch;
+  });
+
+  const get = (url, env = SETTING) => {
+    const req = new Request(url, { headers: { Authorization: 'Bearer t' } });
+    return getHandler({ req, env, daCtx: getDaCtx(req) });
+  };
+
+  const untouched = () => {
+    assert.strictEqual(seen.store, 0, 'the store is not asked');
+    assert.strictEqual(seen.proxy, 0, 'the preview host is not asked');
+    assert.strictEqual(seen.cookie, 0, 'the cookie route is not asked');
+  };
+
+  // what the handler did with these before the creator, read off the code before it
+  const BEFORE = [
+    ['/.creator/llm/overlay.js', 'from the preview host', { store: 0, proxy: 1 }],
+    ['/.creator/other.js', 'from the preview host', { store: 0, proxy: 1 }],
+    ['/.creator/llm/api/page', 'from the store', { store: 1, proxy: 0 }],
+    ['/.creator/llm/image.png', 'from the store', { store: 1, proxy: 1 }],
+    ['/.creator/llm/sheet.json', 'from the store', { store: 1, proxy: 1 }],
+    ['/.creator/gimme_cookie', 'from the store', { store: 1, proxy: 0 }],
+    ['/.%43reator/llm/x', 'from the store', { store: 1, proxy: 0 }],
+    ['/%2f.creator/llm/x', 'from the store', { store: 1, proxy: 0 }],
+    ['/%2F%2F.Creator/notes', 'from the store', { store: 1, proxy: 0 }],
+    ['/.creator%2Fllm/x', 'from the store', { store: 1, proxy: 0 }],
+    ['/x/.creator/y', 'from the store', { store: 1, proxy: 0 }],
+    ['/.creatorx/y', 'from the store', { store: 1, proxy: 0 }],
+    ['/.%2563reator/x', 'from the store', { store: 1, proxy: 0 }],
+  ];
+
+  [
+    ['a hosted address', 'https://main--site--org.ue.da.live'],
+    ['localhost', 'https://localhost:4712/org/site'],
+  ].forEach(([where, base]) => {
+    describe(`on ${where}`, () => {
+      it('forwards GET /.creator/llm/overlay.js to the service and not to the preview host', async () => {
+        const res = await get(`${base}/.creator/llm/overlay.js`);
+
+        assert.strictEqual(res.status, 200);
+        assert.strictEqual(await res.text(), '/* overlay */');
+        assert.deepStrictEqual(seen.fetched, ['http://localhost:4330/overlay.js']);
+        untouched();
+      });
+
+      it('answers GET /.creator/other.js with 404 and asks nothing', async () => {
+        const res = await get(`${base}/.creator/other.js`);
+
+        assert.strictEqual(res.status, 404);
+        assert.deepStrictEqual(seen.fetched, []);
+        untouched();
+      });
+
+      // the store decodes a path, lower-cases it and drops empty segments, so these would reach a
+      // document under /.creator/
+      [
+        '/.CREATOR/llm/x',
+        '/.Creator/notes',
+        '/.CREATOR/llm/overlay.js',
+        '//.creator/notes',
+        '//.CREATOR/llm/x',
+        '//.creator/llm/overlay.js',
+        '/.%43reator/llm/x',
+        '/%2f.creator/llm/x',
+        '/%2F%2F.Creator/notes',
+        '/.creator%2Fllm/x',
+      ].forEach((path) => {
+        it(`answers GET ${path} with the creator's 404 and asks nothing`, async () => {
+          const res = await get(`${base}${path}`);
+
+          assert.strictEqual(res.status, 404);
+          assert.strictEqual(res.headers.get('content-type'), 'application/json');
+          assert.ok((await res.json()).error);
+          assert.deepStrictEqual(seen.fetched, []);
+          untouched();
+        });
+      });
+
+      ['/x/.creator/y', '/.creatorx/y', '/.%2563reator/x'].forEach((path) => {
+        it(`leaves GET ${path} to the store with the setting`, async () => {
+          const res = await get(`${base}${path}`);
+
+          assert.strictEqual(res.status, 200);
+          assert.strictEqual(await res.text(), 'from the store');
+          assert.deepStrictEqual(seen.fetched, []);
+          assert.deepStrictEqual(seen, {
+            store: 1, proxy: 0, cookie: 0, fetched: [],
+          });
+        });
+      });
+
+      [
+        ['without the setting', {}],
+        ['when this site is not named', { ...SETTING, CREATOR_SITES: 'other/site' }],
+      ].forEach(([when, env]) => {
+        BEFORE.forEach(([path, body, asked]) => {
+          const title = when === 'when this site is not named'
+            && path === '/.creator/llm/overlay.js'
+            ? `routes GET ${path} to the preview host like any other address ${when}`
+            : `answers GET ${path} as before ${when}, and does not ask the service`;
+          it(title, async () => {
+            const res = await get(`${base}${path}`, env);
+
+            assert.strictEqual(res.status, 200);
+            assert.strictEqual(await res.text(), body);
+            assert.deepStrictEqual(seen.fetched, []);
+            const { store, proxy, cookie } = seen;
+            assert.deepStrictEqual({ store, proxy, cookie }, { ...asked, cookie: 0 });
+          });
+        });
+      });
+    });
+  });
+});

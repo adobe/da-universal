@@ -19,8 +19,16 @@
  * @param {Object} env worker env
  * @param {Object} daCtx
  * @param {boolean} onSourceBus whether the site is enrolled on the source bus
+ * @param {string} sourceOrg org of the DA folder that holds the documents
+ * @param {string} sourceSite site of the DA folder that holds the documents
  */
-export default function getStore(env, daCtx, onSourceBus) {
+export default function getStore(
+  env,
+  daCtx,
+  onSourceBus,
+  sourceOrg = daCtx.org,
+  sourceSite = daCtx.site,
+) {
   const { org, site, sourcePath } = daCtx;
 
   if (onSourceBus) {
@@ -31,7 +39,7 @@ export default function getStore(env, daCtx, onSourceBus) {
   }
 
   return {
-    url: new URL(`/source/${org}/${site}${sourcePath}`, env.DA_ADMIN),
+    url: new URL(`/source/${sourceOrg}/${sourceSite}${sourcePath}`, env.DA_ADMIN),
     fetch: (input, init) => env.daadmin.fetch(input, init),
   };
 }

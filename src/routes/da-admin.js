@@ -23,6 +23,13 @@ import {
   applyQuickEditToDocument, buildQuickEditNotFoundResponse,
 } from '../utils/quick-edit.js';
 import {
+  applyCreatorToDocument,
+  getCreatorApiBase,
+  getCreatorPageUrl,
+  getCreatorSite,
+  isCreatorEnabled,
+} from '../utils/creator.js';
+import {
   daResp, empty503, get401, get404, get415, get503, head401, head404, post404, post405, post503,
 } from '../responses/index.js';
 import {
@@ -126,7 +133,18 @@ async function getPageTemplate(env, daCtx, aemCtx) {
  *
  * Sets `noSuchSite` when there is no such site, `response` otherwise.
  *
- * @returns {Promise<{response?: Response, noSuchSite?: boolean}>}
+ * @returns {Promise<{
+ *   response?: Response,
+ *   noSuchSite?: boolean,
+ *   head?: string,
+ *   contentSource?: {org: string, site: string},
+ *   site?: {
+ *     code: {owner: string|undefined, repo: string|undefined},
+ *     onSourceBus: boolean,
+ *     org: string,
+ *     site: string,
+ *   },
+ * }>}
  * @throws {UpstreamError} when the lookup or the store fails
  */
 async function readSource(env, daCtx, init) {
@@ -137,10 +155,12 @@ async function readSource(env, daCtx, init) {
     return { noSuchSite: true };
   }
 
-  const store = getStore(env, daCtx, site.onSourceBus);
+  const store = getStore(env, daCtx, site.onSourceBus, site.org, site.site);
   return {
     response: await withUpstream(CONTENT_STORE, () => store.fetch(store.url, init)),
     head: site.head,
+    contentSource: { org: site.org, site: site.site },
+    site,
   };
 }
 
@@ -153,9 +173,11 @@ async function sourceGet({ req, env, daCtx }) {
   }
 
   // determine the request type before `req` is reassigned to the admin request.
-  // quick-edit takes precedence; UE is gated on its hosted suffixes or configured local host;
-  // preview hosts render the composed page as-is.
+  // the creator mode, when its settings enable this site, replaces every other layer; quick-edit
+  // comes next; UE is gated on its hosted suffixes or configured local host; preview hosts render
+  // the composed page as-is.
   const url = new URL(req.url);
+  const isCreator = url.searchParams.has('creator') && isCreatorEnabled(env, daCtx);
   const isQuickEdit = url.searchParams.has('quick-edit');
   const isUE = url.hostname.endsWith('.ue.da.live')
     || url.hostname.endsWith('.stage-ue.da.live')
@@ -174,11 +196,13 @@ async function sourceGet({ req, env, daCtx }) {
   }
 
   const aemCtx = getAemCtx(env, daCtx);
-  const { response: sourceResp, noSuchSite, head: headHtml } = await readSource(
-    env,
-    daCtx,
-    { method: 'GET', headers },
-  );
+  const {
+    response: sourceResp,
+    noSuchSite,
+    head: headHtml,
+    contentSource,
+    site,
+  } = await readSource(env, daCtx, { method: 'GET', headers });
 
   if (noSuchSite) {
     // quick-edit still needs a working shell (with the import map) so the editor
@@ -212,11 +236,24 @@ async function sourceGet({ req, env, daCtx }) {
   // builds the page without head.html, which a ref that was never built does not have. the read
   // composing makes of the preview host names that upstream itself, and the rest of composing
   // walks the stored document, where a throw is the worker's own
-  const documentTree = await composeHtml(daCtx, aemCtx, bodyHtml, headHtml ?? '');
+  const documentTree = await composeHtml(
+    daCtx,
+    aemCtx,
+    bodyHtml,
+    headHtml ?? '',
+    contentSource,
+  );
   const nonce = applyCsp(documentTree);
 
   // layer the request-specific instrumentation on top of the composed page
-  if (isQuickEdit) {
+  if (isCreator) {
+    const creatorSite = await getCreatorSite(env, daCtx, site);
+    const creatorAemCtx = getAemCtx(env, { ...daCtx, ...creatorSite });
+    applyCreatorToDocument(documentTree, {
+      pageUrl: getCreatorPageUrl(daCtx, creatorAemCtx),
+      apiBase: getCreatorApiBase(url, daCtx),
+    }, nonce);
+  } else if (isQuickEdit) {
     // the composed head owns its policy because applyCsp rewrote it
     applyQuickEditToDocument(documentTree, nonce);
   } else if (isUE) {
@@ -286,17 +323,17 @@ async function sourcePost({ req, env, daCtx }) {
 
     // resolved before the document is read and rewritten, since a write with nowhere to go is
     // refused whatever the document turns out to be
-    const { exists, onSourceBus } = await withUpstream(
+    const site = await withUpstream(
       SITE_LOOKUP,
       () => getSiteConfig(env, daCtx),
     );
 
-    if (!exists) {
+    if (!site.exists) {
       console.log(`404 POST ${sourcePath}, there is no site ${daCtx.org}/${daCtx.site}`);
       return post404(SITE_NOT_FOUND_MESSAGE);
     }
 
-    if (onSourceBus) {
+    if (site.onSourceBus) {
       console.log(`405 POST ${sourcePath}, writes to the source bus are refused through the preview proxy. write directly to the source bus instead.`);
       return post405(SOURCE_BUS_READ_ONLY_MESSAGE);
     }
@@ -319,14 +356,14 @@ async function sourcePost({ req, env, daCtx }) {
     bodyNode = removeUEAttributes(bodyNode);
 
     // restore absolute image URLs for content.da.live
-    restoreAbsoluteImages(bodyNode, daCtx);
+    restoreAbsoluteImages(bodyNode, site);
 
     minifyWhitespace(bodyNode);
 
     const bodyContent = toHtml(bodyNode);
 
     // da-admin takes the document as a `data` form part
-    const store = getStore(env, daCtx, onSourceBus);
+    const store = getStore(env, daCtx, site.onSourceBus, site.org, site.site);
     const body = new FormData();
     body.set('data', new Blob([bodyContent], { type: 'text/html' }));
     const response = await withUpstream(CONTENT_STORE, () => store.fetch(new Request(store.url, {

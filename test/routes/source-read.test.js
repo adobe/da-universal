@@ -13,6 +13,9 @@
 /* eslint-env mocha */
 import assert from 'assert';
 import esmock from 'esmock';
+import { fromHtml } from 'hast-util-from-html';
+import { select, selectAll } from 'hast-util-select';
+import { toString } from 'hast-util-to-string';
 import { getDaCtx } from '../../src/utils/daCtx.js';
 // a namespace import, so a body pinned to a constant this branch does not export yet fails
 // its own assertion rather than taking the file down at load
@@ -21,8 +24,12 @@ import * as messages from '../../src/utils/constants.js';
 const authedReq = (url) => new Request(url, { headers: { Authorization: 'Bearer t' } });
 
 // what the one read of the pipeline scope answers
-const SOURCE_BUS = { exists: true, onSourceBus: true };
-const LEGACY_STORE = { exists: true, onSourceBus: false };
+const SOURCE_BUS = {
+  exists: true, onSourceBus: true, org: 'org', site: 'site',
+};
+const LEGACY_STORE = {
+  exists: true, onSourceBus: false, org: 'org', site: 'site',
+};
 const NO_SITE = { exists: false, onSourceBus: false };
 
 /**
@@ -71,7 +78,13 @@ const build = async (overrides = {}) => {
         // the lookup reports a failure by throwing
         if (lookupError) throw lookupError;
         if (site === undefined) throw new TypeError('fetch failed');
-        return { exists: site.exists, head: headHtml, onSourceBus: site.onSourceBus };
+        return {
+          exists: site.exists,
+          head: headHtml,
+          onSourceBus: site.onSourceBus,
+          org: site.org,
+          site: site.site,
+        };
       },
     },
     '../../src/utils/aemCtx.js': {
@@ -120,8 +133,9 @@ const buildComposing = async (overrides = {}) => {
   const {
     metadata = () => new Response('{"data":[]}', { status: 200 }),
     legacy = () => new Response('<main>from da-admin</main>', { status: 200 }),
+    site = LEGACY_STORE,
   } = overrides;
-  const seen = { metadata: [] };
+  const seen = { metadata: [], legacy: [] };
   globalThis.fetch = async (input, init) => {
     seen.metadata.push({ url: String(input), init: init ?? {} });
     return metadata();
@@ -129,11 +143,16 @@ const buildComposing = async (overrides = {}) => {
   const env = {
     DA_ADMIN: 'https://admin.da.live',
     AEM_API: 'https://api.aem.live',
-    daadmin: { fetch: async () => legacy() },
+    daadmin: {
+      fetch: async (input) => {
+        seen.legacy.push(input instanceof Request ? input.url : input.toString());
+        return legacy();
+      },
+    },
   };
   const mod = await esmock('../../src/routes/da-admin.js', {
     '../../src/storage/site.js': {
-      default: async () => ({ exists: true, head: '', onSourceBus: false }),
+      default: async () => ({ head: '', ...site }),
     },
   });
   return { ...mod, env, seen };
@@ -393,6 +412,68 @@ describe('reading from the store that holds the site', () => {
       assert.strictEqual(seen.bus.length, 0);
       assert.strictEqual(seen.legacy.length, 1);
       assert.strictEqual(seen.legacy[0].url, 'https://admin.da.live/source/org/site/folder/content.html');
+    });
+
+    it('reads shared content from its DA folder and code from the host site', async () => {
+      const { daSourceGet, env, seen } = await buildComposing({
+        site: {
+          exists: true,
+          onSourceBus: false,
+          org: 'acme',
+          site: 'first',
+          head: '<script src="https://main--second--acme.aem.page/scripts/scripts.js"></script>',
+        },
+      });
+      const req = authedReq('https://main--second--acme.preview.da.live/folder/content');
+
+      const res = await daSourceGet({ req, env, daCtx: getDaCtx(req) });
+      const html = await res.text();
+
+      assert.deepStrictEqual(seen.legacy, [
+        'https://admin.da.live/source/acme/first/folder/content.html',
+      ]);
+      assert.strictEqual(
+        seen.metadata[0].url,
+        'https://main--second--acme.aem.page/metadata.json',
+      );
+      assert.match(html, /https:\/\/main--second--acme\.aem\.page\/scripts\/scripts\.js/);
+      assert.ok(!html.includes('main--first--acme.aem.page'));
+    });
+
+    it('makes shared-folder pictures relative on either site host', async () => {
+      const { daSourceGet, env } = await buildComposing({
+        legacy: () => new Response(
+          '<main><img src="https://content.da.live/acme/first/media/x.jpg"></main>',
+          { status: 200 },
+        ),
+        site: {
+          exists: true,
+          onSourceBus: false,
+          org: 'acme',
+          site: 'first',
+        },
+      });
+      const firstReq = authedReq('https://main--first--acme.preview.da.live/folder/content');
+      const secondReq = authedReq('https://main--second--acme.preview.da.live/folder/content');
+
+      const firstHtml = await (await daSourceGet({
+        req: firstReq,
+        env,
+        daCtx: getDaCtx(firstReq),
+      })).text();
+      const secondHtml = await (await daSourceGet({
+        req: secondReq,
+        env,
+        daCtx: getDaCtx(secondReq),
+      })).text();
+      const firstImage = firstHtml.match(/<img[^>]+>/)?.[0];
+      const secondImage = secondHtml.match(/<img[^>]+>/)?.[0];
+
+      assert.strictEqual(
+        firstImage,
+        '<img src="/media/x.jpg" data-da-img-host="content.da.live">',
+      );
+      assert.strictEqual(secondImage, firstImage);
     });
   });
 
@@ -1410,5 +1491,416 @@ describe('when the worker itself has a bug', () => {
       () => daSourceGet({ req, env, daCtx: getDaCtx(req) }),
       /cannot read properties of undefined/,
     );
+  });
+});
+
+/**
+ * Builds the route with composing, quick-edit and the creator layer left real, and the Universal
+ * Editor's instrumentation counted rather than run. The creator settings are set unless the
+ * overrides say otherwise.
+ */
+const buildLayers = async (overrides = {}) => {
+  const {
+    head = '',
+    site = LEGACY_STORE,
+    creatorSite = NO_SITE,
+    legacy = () => new Response('<main><div><p>from da-admin</p></div></main>', { status: 200 }),
+  } = overrides;
+  const seen = { ue: 0, fetched: [], lookups: [] };
+  globalThis.fetch = async (input) => {
+    seen.fetched.push(String(input.url ?? input));
+    return new Response('{"data":[]}', { status: 200 });
+  };
+  const env = {
+    DA_ADMIN: 'https://admin.da.live',
+    AEM_API: 'https://api.aem.live',
+    CREATOR_LLM: 'CREATOR_LLM' in overrides ? overrides.CREATOR_LLM : 'http://localhost:4330',
+    CREATOR_LLM_SECRET: 'CREATOR_LLM_SECRET' in overrides
+      ? overrides.CREATOR_LLM_SECRET
+      : 'made-up-forward-secret-000000000',
+    CREATOR_SITES: 'CREATOR_SITES' in overrides ? overrides.CREATOR_SITES : '*',
+    daadmin: { fetch: async () => legacy() },
+  };
+  const lookup = async (lookupEnv, daCtx) => {
+    seen.lookups.push({ org: daCtx.org, site: daCtx.site, ref: daCtx.ref });
+    if (overrides.lookup) return overrides.lookup(lookupEnv, daCtx);
+    const answer = daCtx.site === 'site-creator' ? creatorSite : site;
+    if (answer instanceof Error || answer instanceof DOMException) throw answer;
+    return {
+      exists: answer.exists,
+      head: daCtx.site === 'site' ? head : answer.head,
+      onSourceBus: answer.onSourceBus,
+      org: answer.org,
+      site: answer.site,
+      code: answer.code,
+    };
+  };
+  const creator = await esmock('../../src/utils/creator.js', {
+    '../../src/storage/site.js': { default: lookup },
+  });
+  const mod = await esmock('../../src/routes/da-admin.js', {
+    '../../src/storage/site.js': { default: lookup },
+    '../../src/utils/creator.js': creator,
+    '../../src/ue/ue.js': {
+      applyUEInstrumentation: async () => { seen.ue += 1; },
+    },
+  });
+  const read = async (url, init = { headers: { Authorization: 'Bearer t' } }) => {
+    const req = new Request(url, init);
+    return mod.daSourceGet({ req, env, daCtx: getDaCtx(req) });
+  };
+  return { read, seen };
+};
+
+const OVERLAY = 'https://main--site--org.preview.da.live/.creator/llm/overlay.js';
+const CSP_HEAD = '<meta http-equiv="content-security-policy" content="script-src \'nonce-aem\' \'strict-dynamic\'; base-uri \'self\'">';
+
+const creatorScripts = (html) => {
+  const scripts = selectAll('head script', fromHtml(html));
+  const at = scripts.findIndex((s) => typeof s.properties.src === 'string' && s.properties.src.endsWith('/.creator/llm/overlay.js'));
+  return at === -1 ? [] : scripts.slice(at - 1, at + 1);
+};
+
+describe('the creator layer on a read', () => {
+  afterEach(() => {
+    delete globalThis.fetch;
+  });
+
+  describe('with the setting', () => {
+    it('points the overlay at a second site that reads the same DA folder', async () => {
+      const sharedContent = {
+        exists: true,
+        onSourceBus: false,
+        org: 'content-org',
+        site: 'content-site',
+      };
+      const { read } = await buildLayers({
+        site: { ...sharedContent, code: { owner: 'page-owner', repo: 'page-repo' } },
+        creatorSite: {
+          ...sharedContent,
+          code: { owner: 'creator-owner', repo: 'creator-repo' },
+          head: '<head></head>',
+        },
+      });
+
+      const html = await (await read('https://main--site--org.preview.da.live/products/?creator')).text();
+
+      const [inline, overlay] = creatorScripts(html);
+      assert.match(
+        toString(inline),
+        /window\.__SL_PAGE_URL = "https:\/\/main--site-creator--org\.aem\.page\/products\/";/,
+      );
+      assert.strictEqual(
+        overlay.properties.dataApi,
+        'https://main--site--org.preview.da.live/.creator/llm',
+      );
+    });
+
+    it('checks CREATOR_SITES against the page site, not its second site', async () => {
+      const sharedContent = {
+        exists: true,
+        onSourceBus: false,
+        org: 'content-org',
+        site: 'content-site',
+      };
+      const sites = {
+        site: { ...sharedContent, code: { owner: 'page-owner', repo: 'page-repo' } },
+        creatorSite: {
+          ...sharedContent,
+          code: { owner: 'creator-owner', repo: 'creator-repo' },
+          head: '<head></head>',
+        },
+      };
+      const { read: readPageSite } = await buildLayers({
+        ...sites,
+        CREATOR_SITES: 'org/site',
+      });
+      const { read: readSecondSite } = await buildLayers({
+        ...sites,
+        CREATOR_SITES: 'org/site-creator',
+      });
+
+      const pageSiteHtml = await (
+        await readPageSite('https://main--site--org.preview.da.live/products/?creator')
+      ).text();
+      const secondSiteHtml = await (
+        await readSecondSite('https://main--site--org.preview.da.live/products/?creator')
+      ).text();
+
+      assert.match(
+        toString(creatorScripts(pageSiteHtml)[0]),
+        /window\.__SL_PAGE_URL = "https:\/\/main--site-creator--org\.aem\.page\/products\/";/,
+      );
+      assert.deepStrictEqual(creatorScripts(secondSiteHtml), []);
+    });
+
+    it('uses the page site when there is no second site', async () => {
+      const { read, seen } = await buildLayers();
+
+      const html = await (await read('https://main--site--org.preview.da.live/products/?creator')).text();
+
+      assert.match(
+        toString(creatorScripts(html)[0]),
+        /window\.__SL_PAGE_URL = "https:\/\/main--site--org\.aem\.page\/products\/";/,
+      );
+      assert.strictEqual(seen.lookups.length, 2);
+    });
+
+    [
+      ['reads another DA folder', {
+        exists: true, onSourceBus: false, org: 'another-org', site: 'another-site',
+      }],
+      ['is on the source bus', {
+        exists: true, onSourceBus: true, org: 'content-org', site: 'content-site',
+      }],
+    ].forEach(([condition, secondSite]) => {
+      it(`uses the page site when the second site ${condition}`, async () => {
+        const pageSite = {
+          exists: true, onSourceBus: false, org: 'content-org', site: 'content-site',
+        };
+        const { read, seen } = await buildLayers({ site: pageSite, creatorSite: secondSite });
+
+        const html = await (await read('https://main--site--org.preview.da.live/products/?creator')).text();
+
+        assert.match(
+          toString(creatorScripts(html)[0]),
+          /window\.__SL_PAGE_URL = "https:\/\/main--site--org\.aem\.page\/products\/";/,
+        );
+        assert.strictEqual(seen.lookups.length, 2);
+      });
+    });
+
+    it('looks for x-creator-creator when the page site is x-creator', async () => {
+      const { read, seen } = await buildLayers({
+        lookup: async (lookupEnv, daCtx) => ({
+          ...(daCtx.site === 'x-creator' ? LEGACY_STORE : NO_SITE),
+          org: daCtx.site === 'x-creator' ? 'org' : undefined,
+          site: daCtx.site === 'x-creator' ? 'x-creator' : undefined,
+        }),
+      });
+
+      const html = await (await read('https://main--x-creator--org.preview.da.live/products/?creator')).text();
+
+      assert.match(
+        toString(creatorScripts(html)[0]),
+        /window\.__SL_PAGE_URL = "https:\/\/main--x-creator--org\.aem\.page\/products\/";/,
+      );
+      assert.deepStrictEqual(
+        seen.lookups.map(({ site: lookupSite }) => lookupSite),
+        ['x-creator', 'x-creator-creator'],
+      );
+    });
+
+    it('puts the inline script and deferred overlay in the head before the first external script', async () => {
+      const { read } = await buildLayers({
+        head: '<meta name="site"><script src="/site.js" defer></script>',
+      });
+
+      const res = await read('https://main--site--org.preview.da.live/products/?creator');
+
+      assert.strictEqual(res.status, 200);
+      const html = await res.text();
+      const tree = fromHtml(html);
+      const head = select('head', tree);
+      const elements = head.children.filter((node) => node.type === 'element');
+      const [inline, overlay] = creatorScripts(html);
+      assert.match(toString(inline), /window\.__SL_PAGE_URL = "https:\/\/main--site--org\.aem\.page\/products\/";/);
+      assert.deepStrictEqual(overlay.properties, {
+        src: OVERLAY,
+        dataApi: 'https://main--site--org.preview.da.live/.creator/llm',
+        dataMode: 'viewer',
+        dataAuth: 'forwarded',
+        defer: true,
+      });
+      assert.deepStrictEqual(
+        elements.map((node) => [node.tagName, node.properties.src ?? null]),
+        [['meta', null], ['script', null], ['script', OVERLAY], ['script', '/site.js']],
+      );
+      assert.strictEqual(selectAll('body script', tree).length, 0);
+    });
+
+    it('takes the parameter with a value too', async () => {
+      const { read } = await buildLayers();
+
+      const res = await read('https://main--site--org.preview.da.live/products/?creator=1');
+
+      assert.strictEqual(creatorScripts(await res.text()).length, 2);
+    });
+
+    it('carries the org and the site in the forward on localhost', async () => {
+      const { read } = await buildLayers();
+
+      const res = await read('https://localhost:4712/org/site/products/shoe?creator');
+
+      const [inline, overlay] = creatorScripts(await res.text());
+      assert.strictEqual(overlay.properties.src, 'https://localhost:4712/org/site/.creator/llm/overlay.js');
+      assert.strictEqual(overlay.properties.dataApi, 'https://localhost:4712/org/site/.creator/llm');
+      assert.match(toString(inline), /"https:\/\/main--site--org\.aem\.page\/products\/shoe"/);
+    });
+
+    it('stamps the nonce of the composed policy on both scripts', async () => {
+      const { read } = await buildLayers({ head: CSP_HEAD });
+
+      const html = await (await read('https://main--site--org.preview.da.live/products/?creator')).text();
+
+      const policy = select('meta[http-equiv="content-security-policy"]', fromHtml(html)).properties.content;
+      const nonce = policy.match(/'nonce-([^']+)'/)[1];
+      const [inline, overlay] = creatorScripts(html);
+      assert.strictEqual(inline.properties.nonce, nonce);
+      assert.strictEqual(overlay.properties.nonce, nonce);
+    });
+
+    it('applies only the creator layer when quick-edit is asked for too', async () => {
+      const { read } = await buildLayers();
+
+      const html = await (await read('https://main--site--org.preview.da.live/products/?creator&quick-edit')).text();
+
+      assert.strictEqual(creatorScripts(html).length, 2);
+      assert.ok(!html.includes('quick-edit-init.js'));
+      assert.ok(!html.includes('importmap'));
+    });
+
+    it('applies only the creator layer on a Universal Editor host', async () => {
+      const { read, seen } = await buildLayers();
+
+      const html = await (await read('https://main--site--org.ue.da.live/products/?creator')).text();
+
+      assert.strictEqual(seen.ue, 0);
+      assert.strictEqual(creatorScripts(html).length, 2);
+    });
+
+    it('applies no layer without the parameter', async () => {
+      const { read, seen } = await buildLayers();
+
+      const html = await (await read('https://main--site--org.preview.da.live/products/')).text();
+
+      assert.deepStrictEqual(creatorScripts(html), []);
+      assert.ok(!html.includes('__SL_PAGE_URL'));
+      assert.strictEqual(seen.ue, 0);
+      assert.strictEqual(seen.lookups.length, 1);
+    });
+
+    it('uses the page site without a second lookup when the ref is not main', async () => {
+      const { read, seen } = await buildLayers();
+
+      const html = await (await read('https://feature--site--org.preview.da.live/products/?creator')).text();
+
+      assert.match(
+        toString(creatorScripts(html)[0]),
+        /window\.__SL_PAGE_URL = "https:\/\/feature--site--org\.aem\.page\/products\/";/,
+      );
+      assert.strictEqual(seen.lookups.length, 1);
+    });
+
+    [
+      ['401', new Error('the config service answered 401')],
+      ['500', new Error('the config service answered 500')],
+      ['times out', new DOMException('timed out', 'TimeoutError')],
+    ].forEach(([condition, creatorSite]) => {
+      it(`answers the page with its own address when the second lookup ${condition}`, async () => {
+        const warnings = [];
+        const { warn } = console;
+        console.warn = (message) => warnings.push(message);
+
+        let response;
+        try {
+          const { read } = await buildLayers({ creatorSite });
+          response = await read('https://main--site--org.preview.da.live/products/?creator');
+        } finally {
+          console.warn = warn;
+        }
+
+        assert.strictEqual(response.status, 200);
+        assert.match(
+          toString(creatorScripts(await response.text())[0]),
+          /window\.__SL_PAGE_URL = "https:\/\/main--site--org\.aem\.page\/products\/";/,
+        );
+        assert.strictEqual(warnings.length, 1);
+      });
+    });
+
+    it('answers a missing site as today', async () => {
+      const { read } = await buildLayers({ site: NO_SITE });
+
+      const res = await read('https://main--site--org.preview.da.live/products/?creator');
+
+      assert.strictEqual(res.status, 404);
+      assert.strictEqual(await res.text(), messages.SITE_NOT_FOUND_HTML_MESSAGE);
+    });
+
+    it('answers a missing site with the quick-edit shell as today when quick-edit is asked for too', async () => {
+      const { read } = await buildLayers({ site: NO_SITE });
+
+      const res = await read('https://main--site--org.preview.da.live/products/?creator&quick-edit');
+
+      assert.strictEqual(res.status, 404);
+      const html = await res.text();
+      assert.match(html, /quick-edit-init\.js/);
+      assert.ok(!html.includes('.creator'));
+    });
+
+    it('answers a read without a token as today', async () => {
+      const { read } = await buildLayers();
+
+      const res = await read('https://main--site--org.preview.da.live/products/?creator', {});
+
+      assert.strictEqual(res.status, 401);
+      assert.strictEqual(await res.text(), messages.UNAUTHORIZED_HTML_MESSAGE);
+    });
+
+    it('answers a refusal from the store as today', async () => {
+      const { read } = await buildLayers({ legacy: () => new Response('', { status: 403 }) });
+
+      const res = await read('https://main--site--org.preview.da.live/products/?creator');
+
+      assert.strictEqual(res.status, 403);
+      assert.strictEqual(await res.text(), messages.UNAUTHORIZED_HTML_MESSAGE);
+    });
+  });
+
+  [
+    ['without the service setting', { CREATOR_LLM: undefined }],
+    ['with a service setting that is not an http address', { CREATOR_LLM: 'ftp://localhost:4330' }],
+    ['with a service setting that has a query', { CREATOR_LLM: 'http://localhost:4330/?key=1' }],
+    ['with a service setting that has a user name', { CREATOR_LLM: 'http://zork@localhost:4330' }],
+    ['without the secret setting', { CREATOR_LLM_SECRET: undefined }],
+    ['with a 31-character secret', { CREATOR_LLM_SECRET: 'made-up-forward-secret-00000000' }],
+    ['with a comma in the secret', { CREATOR_LLM_SECRET: 'made-up-forward-secret-00000000,' }],
+    ['with a space in the secret', { CREATOR_LLM_SECRET: 'made-up-forward-secret-00000000 ' }],
+    ['with a non-ASCII character in the secret', { CREATOR_LLM_SECRET: 'made-up-forward-secret-00000000é' }],
+    ['without the sites setting', { CREATOR_SITES: undefined }],
+    ['with an empty sites setting', { CREATOR_SITES: '' }],
+    ['when the sites setting names another site', { CREATOR_SITES: 'other/site' }],
+  ].forEach(([title, settings]) => {
+    describe(title, () => {
+      it('serves the preview with ?creator exactly as without it', async () => {
+        const { read } = await buildLayers(settings);
+
+        const plain = await (await read('https://main--site--org.preview.da.live/products/')).text();
+        const creator = await (await read('https://main--site--org.preview.da.live/products/?creator')).text();
+
+        assert.strictEqual(creator, plain);
+        assert.ok(!creator.includes('.creator'));
+      });
+
+      it('serves quick-edit with ?creator exactly as without it', async () => {
+        const { read } = await buildLayers(settings);
+
+        const quickEdit = await (await read('https://main--site--org.preview.da.live/products/?quick-edit')).text();
+        const both = await (await read('https://main--site--org.preview.da.live/products/?quick-edit&creator')).text();
+
+        assert.strictEqual(both, quickEdit);
+        assert.match(both, /quick-edit-init\.js/);
+      });
+
+      it('instruments a Universal Editor host as today', async () => {
+        const { read, seen } = await buildLayers(settings);
+
+        const html = await (await read('https://main--site--org.ue.da.live/products/?creator')).text();
+
+        assert.strictEqual(seen.ue, 1);
+        assert.ok(!html.includes('.creator'));
+      });
+    });
   });
 });

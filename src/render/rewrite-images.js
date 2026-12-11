@@ -30,8 +30,8 @@ function addContentPrefix(url, org, site, host = CONTENT_HOSTS[0]) {
   return url;
 }
 
-export function makeImagesRelative(bodyTree, daCtx) {
-  const { org, site } = daCtx;
+export function makeImagesRelative(bodyTree, contentSource) {
+  const { org, site } = contentSource;
   const elements = selectAll('img, picture > source', bodyTree);
   const propByTag = { img: 'src', source: 'srcSet' };
   elements.forEach((el) => {
@@ -46,8 +46,8 @@ export function makeImagesRelative(bodyTree, daCtx) {
   });
 }
 
-export function restoreAbsoluteImages(bodyTree, daCtx) {
-  const { org, site } = daCtx;
+export function restoreAbsoluteImages(bodyTree, contentSource) {
+  const { org, site } = contentSource;
   const elements = selectAll('img, picture > source', bodyTree);
   const propByTag = { img: 'src', source: 'srcSet' };
   elements.forEach((el) => {
