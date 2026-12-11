@@ -39,15 +39,18 @@ export function isTrustedOrigin(origin) {
   return TRUSTED_ORIGINS_PATTERNS.some((pattern) => pattern.test(origin));
 }
 
-export const UNAUTHORIZED_HTML_MESSAGE = `
+// the editor recovers off the da:401 meta, so the body is free for a message to the reader
+export const unauthorizedHtml = (body = '') => `
 <html>
 <head>
   <meta name="urn:adobe:aue:system:ab" content="da:401">
   <meta name="urn:adobe:aue:config:extensions" content="https://experience.adobe.com/solutions/CQ-universal-editor-extensions/static-assets/resources/authorbus-handler.html"/>
   <script src="https://universal-editor-service.adobe.io/cors.js" async></script>
 </head>
-<body></body>
+<body>${body}</body>
 </html>`;
+
+export const UNAUTHORIZED_HTML_MESSAGE = unauthorizedHtml();
 
 export const DEFAULT_HTML_TEMPLATE = '<body><header></header><main><div></div></main><footer></footer></body>';
 

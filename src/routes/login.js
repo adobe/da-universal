@@ -83,6 +83,16 @@ export function isLoginEnabled(env) {
 }
 
 /**
+ * The body of a 401 page that offers to sign in and come back to `url`, or '' on hosts where
+ * `/.login` does not work, such as the editor's.
+ */
+export function loginPrompt(url, env) {
+  if (!isLoginEnabled(env) || !isLoginSiteHost(url.hostname, env.LOGIN_SITE_SUFFIX)) return '';
+  const href = escapeHtml(`${LOGIN_PATH}?path=${encodeURIComponent(safePath(`${url.pathname}${url.search}`))}`);
+  return `<h1>401: Not signed in</h1><p>You need to sign in to view this page.</p><p><a href="${href}">Sign in</a></p>`;
+}
+
+/**
  * GET site/.login?path=/x — starts the IMS authorization code flow.
  */
 export async function startLogin({ req, env }) {

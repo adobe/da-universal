@@ -14,7 +14,7 @@
 import assert from 'assert';
 
 const {
-  startLogin, relayAck, siteAck, logout,
+  startLogin, relayAck, siteAck, logout, loginPrompt,
 } = await import('../../src/routes/login.js');
 const { signState, hashNonce, pkceChallenge } = await import('../../src/utils/login-state.js');
 const { getDaCtx } = await import('../../src/utils/daCtx.js');
@@ -493,6 +493,27 @@ describe('login', () => {
         ]);
         assert.strictEqual(set.length, 4);
       });
+    });
+  });
+
+  describe('loginPrompt', () => {
+    it('links a preview page to sign in and back', () => {
+      const html = loginPrompt(new URL(`https://${SITE}/docs/page?x=1`), env);
+      assert.ok(html.includes('href="/.login?path=%2Fdocs%2Fpage%3Fx%3D1"'), html);
+      assert.ok(html.includes('Sign in'));
+    });
+
+    it('offers no sign in where login does not work', () => {
+      assert.strictEqual(loginPrompt(new URL('https://main--site--org.ue.da.live/docs/page'), env), '');
+      assert.strictEqual(loginPrompt(new URL('https://localhost:4712/org/site/docs/page'), env), '');
+      const noLogin = { ...env, LOGIN_HOST: undefined };
+      assert.strictEqual(loginPrompt(new URL(`https://${SITE}/docs/page`), noLogin), '');
+    });
+
+    it('escapes the return path and never returns to the login routes', () => {
+      const html = loginPrompt(new URL(`https://${SITE}/a?q="><script>`), env);
+      assert.ok(!html.includes('"><script>'), html);
+      assert.ok(loginPrompt(new URL(`https://${SITE}/.logout`), env).includes('href="/.login?path=%2F"'));
     });
   });
 });
