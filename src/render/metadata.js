@@ -20,7 +20,9 @@ export function extractLocalMetadata(bodyTree) {
   const metaBlock = select('div.metadata', bodyTree);
   let metaConfig = {};
   if (metaBlock) {
-    metaConfig = readBlockConfig(metaBlock);
+    metaConfig = Object.fromEntries(
+      Object.entries(readBlockConfig(metaBlock)).filter(([, value]) => value),
+    );
     metaBlock.properties.style = 'display: none;';
   }
   return metaConfig;
