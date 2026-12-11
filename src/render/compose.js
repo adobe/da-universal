@@ -124,10 +124,12 @@ export async function composeHtml(daCtx, aemCtx, bodyHtmlStr, headHtmlStr) {
   // fetch bulk metadata, extract metadata block from the body and merge them. the sheet is the
   // only thing here that leaves the worker, so it is the only step that names an upstream
   const bulkMetadata = await withUpstream(PREVIEW_HOST, () => fetchBulkMetadata(aemCtx));
-  const localMetaData = extractLocalMetadata(bodyTree);
+  const localMetaData = Object.fromEntries(
+    Object.entries(extractLocalMetadata(bodyTree)).filter(([, value]) => value),
+  );
   const mergedMetaData = {
-    ...localMetaData,
     ...bulkMetadata.getModifiers(daCtx.path),
+    ...localMetaData,
   };
   injectMetadata(mergedMetaData, headNode);
 
