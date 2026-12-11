@@ -63,6 +63,9 @@ request comes from the site itself or is typed (`Sec-Fetch-Site` `same-origin` o
 other site, including other preview sites, shows a page with a sign-out link instead. `/.logout` is never
 used as the return path after `/.login`.
 
+On preview sites, a page that answers 401 links to `/.login` and returns to that page after sign-in. Editor
+hosts and 403 pages get no link.
+
 A site can hold both the partitioned `/gimme_cookie` cookie and the `/.login` one. The worker reads the
 last `auth_token` and `site_token` the browser sends, which is the newest.
 

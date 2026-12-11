@@ -319,6 +319,58 @@ describe('daSourceGet', () => {
     assert.strictEqual(calls.compose.length, 1);
     assert.strictEqual(calls.ue, 1);
   });
+
+  describe('401 pages', () => {
+    const loginEnv = (status = 200) => ({
+      ...env,
+      IMS_HOST: 'https://ims.example',
+      IMS_CLIENT_ID: 'darkalley',
+      LOGIN_HOST: 'login.preview.da.live',
+      LOGIN_SITE_SUFFIX: '.preview.da.live',
+      daadmin: { fetch: async () => new Response('', { status }) },
+    });
+    const get = async (url, { status, authed = false } = {}) => {
+      const daSourceGet = await mockDaSourceGet();
+      const req = authed ? authedReq(url) : new Request(url);
+      return daSourceGet({ req, env: loginEnv(status), daCtx: getDaCtx(req) });
+    };
+
+    it('offers to sign in on a preview page when there is no token', async () => {
+      const res = await get('https://main--site--org.preview.da.live/docs/page');
+      const body = await res.text();
+
+      assert.strictEqual(res.status, 401);
+      assert.ok(body.includes('content="da:401"'));
+      assert.ok(body.includes('href="/.login?path=%2Fdocs%2Fpage"'), body);
+    });
+
+    it('keeps the bare shell on editor hosts', async () => {
+      const res = await get('https://main--site--org.ue.da.live/docs/page');
+      const body = await res.text();
+
+      assert.strictEqual(res.status, 401);
+      assert.ok(body.includes('content="da:401"'));
+      assert.ok(!body.includes('/.login'));
+    });
+
+    it('offers to sign in when the store refuses the token', async () => {
+      const res = await get('https://main--site--org.preview.da.live/docs/page', { status: 401, authed: true });
+      const body = await res.text();
+
+      assert.strictEqual(res.status, 401);
+      assert.ok(body.includes('content="da:401"'));
+      assert.ok(body.includes('href="/.login?path=%2Fdocs%2Fpage"'), body);
+    });
+
+    it('does not offer to sign in when the store answers 403', async () => {
+      const res = await get('https://main--site--org.preview.da.live/docs/page', { status: 403, authed: true });
+      const body = await res.text();
+
+      assert.strictEqual(res.status, 403);
+      assert.ok(body.includes('content="da:401"'));
+      assert.ok(!body.includes('/.login'));
+    });
+  });
 });
 
 // the suite above stubs csp.js, so it can only pin which value reached the injectors. this one
