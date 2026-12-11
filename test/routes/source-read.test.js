@@ -1518,6 +1518,7 @@ const buildLayers = async (overrides = {}) => {
     CREATOR_LLM_SECRET: 'CREATOR_LLM_SECRET' in overrides
       ? overrides.CREATOR_LLM_SECRET
       : 'made-up-forward-secret-000000000',
+    CREATOR_SITES: 'CREATOR_SITES' in overrides ? overrides.CREATOR_SITES : '*',
     daadmin: { fetch: async () => legacy() },
   };
   const lookup = async (lookupEnv, daCtx) => {
@@ -1554,9 +1555,8 @@ const buildLayers = async (overrides = {}) => {
 const OVERLAY = 'https://main--site--org.preview.da.live/.creator/llm/overlay.js';
 const CSP_HEAD = '<meta http-equiv="content-security-policy" content="script-src \'nonce-aem\' \'strict-dynamic\'; base-uri \'self\'">';
 
-const bodyScripts = (html) => selectAll('body script', fromHtml(html));
 const creatorScripts = (html) => {
-  const scripts = bodyScripts(html);
+  const scripts = selectAll('head script', fromHtml(html));
   const at = scripts.findIndex((s) => typeof s.properties.src === 'string' && s.properties.src.endsWith('/.creator/llm/overlay.js'));
   return at === -1 ? [] : scripts.slice(at - 1, at + 1);
 };
@@ -1594,6 +1594,44 @@ describe('the creator layer on a read', () => {
         overlay.properties.dataApi,
         'https://main--site--org.preview.da.live/.creator/llm',
       );
+    });
+
+    it('checks CREATOR_SITES against the page site, not its second site', async () => {
+      const sharedContent = {
+        exists: true,
+        onSourceBus: false,
+        org: 'content-org',
+        site: 'content-site',
+      };
+      const sites = {
+        site: { ...sharedContent, code: { owner: 'page-owner', repo: 'page-repo' } },
+        creatorSite: {
+          ...sharedContent,
+          code: { owner: 'creator-owner', repo: 'creator-repo' },
+          head: '<head></head>',
+        },
+      };
+      const { read: readPageSite } = await buildLayers({
+        ...sites,
+        CREATOR_SITES: 'org/site',
+      });
+      const { read: readSecondSite } = await buildLayers({
+        ...sites,
+        CREATOR_SITES: 'org/site-creator',
+      });
+
+      const pageSiteHtml = await (
+        await readPageSite('https://main--site--org.preview.da.live/products/?creator')
+      ).text();
+      const secondSiteHtml = await (
+        await readSecondSite('https://main--site--org.preview.da.live/products/?creator')
+      ).text();
+
+      assert.match(
+        toString(creatorScripts(pageSiteHtml)[0]),
+        /window\.__SL_PAGE_URL = "https:\/\/main--site-creator--org\.aem\.page\/products\/";/,
+      );
+      assert.deepStrictEqual(creatorScripts(secondSiteHtml), []);
     });
 
     it('uses the page site when there is no second site', async () => {
@@ -1653,24 +1691,32 @@ describe('the creator layer on a read', () => {
       );
     });
 
-    it('ends the body with the inline script and the overlay', async () => {
-      const { read } = await buildLayers();
+    it('puts the inline script and deferred overlay in the head before the first external script', async () => {
+      const { read } = await buildLayers({
+        head: '<meta name="site"><script src="/site.js" defer></script>',
+      });
 
       const res = await read('https://main--site--org.preview.da.live/products/?creator');
 
       assert.strictEqual(res.status, 200);
       const html = await res.text();
       const tree = fromHtml(html);
-      const [inline, overlay] = selectAll('body script', tree).slice(-2);
+      const head = select('head', tree);
+      const elements = head.children.filter((node) => node.type === 'element');
+      const [inline, overlay] = creatorScripts(html);
       assert.match(toString(inline), /window\.__SL_PAGE_URL = "https:\/\/main--site--org\.aem\.page\/products\/";/);
       assert.deepStrictEqual(overlay.properties, {
         src: OVERLAY,
         dataApi: 'https://main--site--org.preview.da.live/.creator/llm',
         dataMode: 'viewer',
         dataAuth: 'forwarded',
+        defer: true,
       });
-      const body = select('body', tree);
-      assert.strictEqual(body.children.filter((n) => n.type === 'element').at(-1), overlay);
+      assert.deepStrictEqual(
+        elements.map((node) => [node.tagName, node.properties.src ?? null]),
+        [['meta', null], ['script', null], ['script', OVERLAY], ['script', '/site.js']],
+      );
+      assert.strictEqual(selectAll('body script', tree).length, 0);
     });
 
     it('takes the parameter with a value too', async () => {
@@ -1822,6 +1868,9 @@ describe('the creator layer on a read', () => {
     ['with a comma in the secret', { CREATOR_LLM_SECRET: 'made-up-forward-secret-00000000,' }],
     ['with a space in the secret', { CREATOR_LLM_SECRET: 'made-up-forward-secret-00000000 ' }],
     ['with a non-ASCII character in the secret', { CREATOR_LLM_SECRET: 'made-up-forward-secret-00000000é' }],
+    ['without the sites setting', { CREATOR_SITES: undefined }],
+    ['with an empty sites setting', { CREATOR_SITES: '' }],
+    ['when the sites setting names another site', { CREATOR_SITES: 'other/site' }],
   ].forEach(([title, settings]) => {
     describe(title, () => {
       it('serves the preview with ?creator exactly as without it', async () => {

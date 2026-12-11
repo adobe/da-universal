@@ -11,7 +11,9 @@
  */
 
 import { daResp } from '../responses/index.js';
-import { CREATOR_API_PATH, getCreatorService, readCreatorSetting } from '../utils/creator.js';
+import {
+  CREATOR_API_PATH, isCreatorEnabled, readCreatorSetting,
+} from '../utils/creator.js';
 
 const CREATOR_PREFIX = '/.creator/';
 const FORWARD_PREFIX = `${CREATOR_API_PATH}/`;
@@ -37,11 +39,11 @@ const ANSWER_HEADERS = {
 const DOCUMENT_DESTINATIONS = ['document', 'iframe', 'frame', 'embed', 'object'];
 
 /**
- * Whether the creator answers this request. Only with a usable service; then every path under
- * /.creator/ is its own as the store reads it, with its escapes decoded, lower-cased and without
- * empty segments, since `/.CREATOR/x`, `//.creator/x` or `/.%63reator/x` would reach the same
- * document. A path that does not decode is not its own. Without a service, no request is the
- * creator's.
+ * Whether the creator answers this request. Only when the settings enable the request's site;
+ * then every path under /.creator/ is its own as the store reads it, with its escapes decoded,
+ * lower-cased and without empty segments, since `/.CREATOR/x`, `//.creator/x` or `/.%63reator/x`
+ * would reach the same document. A path that does not decode is not its own. Otherwise no request
+ * is the creator's.
  * @param {object} args
  * @param {object} args.env
  * @param {object} args.daCtx daCtx.sourcePath is the store's path of the request
@@ -57,7 +59,7 @@ export function isCreatorRequest({ env, daCtx }) {
     if (!(e instanceof URIError)) throw e;
     return false;
   }
-  return path.startsWith(CREATOR_PREFIX) && getCreatorService(env) !== undefined;
+  return path.startsWith(CREATOR_PREFIX) && isCreatorEnabled(env, daCtx);
 }
 
 /** The caller is a script that parses JSON, so every refusal is JSON. A HEAD gets no body. */
@@ -242,7 +244,8 @@ export async function handleCreatorRequest({
 }) {
   const { service, secret } = readCreatorSetting(env);
   // a name without a site has no page that could ask
-  if (!service || !secret || !daCtx.site || !daCtx.path.startsWith(FORWARD_PREFIX)) {
+  if (!service || !secret || !isCreatorEnabled(env, daCtx)
+    || !daCtx.site || !daCtx.path.startsWith(FORWARD_PREFIX)) {
     return refuse(req, 404, 'There is nothing at this address.');
   }
   if (req.method !== 'GET' && req.method !== 'POST') {

@@ -14,7 +14,7 @@ import { handleCreatorRequest, isCreatorRequest } from '../routes/creator.js';
 import { daSourcePost } from '../routes/da-admin.js';
 
 export default async function postHandler({ req, env, daCtx }) {
-  // with its service set, the creator's addresses are its own
+  // when its settings enable this named site, the creator's addresses are its own
   if (isCreatorRequest({ env, daCtx })) return handleCreatorRequest({ req, env, daCtx });
 
   if (!daCtx.site) return get404();

@@ -51,8 +51,16 @@ export default {
     const daCtx = getDaCtx(req);
 
     // a setting that is there but not used would otherwise leave the creator off without a word
-    const { setting, unusable } = readCreatorSetting(env);
-    if (unusable) console.error(`${setting} ${unusable}, so the creator is off`);
+    const { sites, setting, unusable } = readCreatorSetting(env);
+    if (unusable) {
+      let effect = 'it is not used by the creator';
+      if (setting === 'CREATOR_SITES') {
+        effect = sites
+          ? 'the unusable entry is ignored by the creator'
+          : 'the setting is not used by the creator, which is on for no site';
+      }
+      console.error(`${setting} ${unusable}, so ${effect}`);
+    }
 
     let resp;
     try {

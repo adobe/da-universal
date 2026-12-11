@@ -56,6 +56,7 @@ describe('POST handler', () => {
     const SETTING = {
       CREATOR_LLM: 'http://localhost:4330',
       CREATOR_LLM_SECRET: 'made-up-forward-secret-000000000',
+      CREATOR_SITES: '*',
     };
     let fetched;
 
@@ -103,6 +104,17 @@ describe('POST handler', () => {
 
       it(`writes POST /.creator/llm/api/x to the store as before without the setting, and does not ask the service, on ${where}`, async () => {
         const res = await post(`${base}/.creator/llm/api/x`, {});
+
+        assert.strictEqual(res.status, 201);
+        assert.deepStrictEqual(fetched, []);
+        assert.strictEqual(writes, 1);
+      });
+
+      it(`writes POST /.creator/llm/api/x to the store when this site is not named, and does not ask the service, on ${where}`, async () => {
+        const res = await post(`${base}/.creator/llm/api/x`, {
+          ...SETTING,
+          CREATOR_SITES: 'other/site',
+        });
 
         assert.strictEqual(res.status, 201);
         assert.deepStrictEqual(fetched, []);

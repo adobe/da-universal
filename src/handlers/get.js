@@ -20,7 +20,8 @@ import { UpstreamError } from '../utils/upstream.js';
 export default async function getHandler({ req, env, daCtx }) {
   const { path } = daCtx;
 
-  // with its service set, the creator's addresses are its own whatever their extension
+  // when its settings enable this named site, the creator's addresses are its own whatever
+  // their extension
   if (isCreatorRequest({ env, daCtx })) return handleCreatorRequest({ req, env, daCtx });
 
   if (!daCtx.site) return get404();

@@ -44,29 +44,46 @@ as before.
 The `CREATOR_LLM` setting is the address of the creator's service, for example
 `http://localhost:4330`. It may have a path. `CREATOR_LLM_SECRET` is the secret the worker sends
 to that service. It has 32 to 256 characters, all from `A-Z`, `a-z`, `0-9`, `.`, `_`, `~`, `+`,
-`/`, `=`, and `-`. For `npm run dev`, keep it in `.dev.vars.dev`, which is covered by the ignored
-`.dev.vars*` pattern. Wrangler warns when the entry is missing, and the creator stays off. For a
+`/`, `=`, and `-`. `CREATOR_SITES` is a comma-separated list of enabled sites. An entry is
+`{org}/{site}`, `{org}/*` for every site in an org, or `*` for every site; surrounding blanks do
+not count, and matching is lower-case. For `npm run dev`, `CREATOR_SITES` is `*` in
+`wrangler.toml`; keep `CREATOR_LLM_SECRET` in `.dev.vars.dev`, which is covered by the ignored
+`.dev.vars*` pattern. Wrangler warns when the secret is missing, and the creator stays off. For a
 stage deployment, set it with `npx wrangler secret put CREATOR_LLM_SECRET --env stage`; for the
-default environment, omit `--env stage`. The mode is on in an environment only when
-`CREATOR_LLM` is set there too.
+default environment, omit `--env stage`.
 
-The mode is on only with both settings. It is off when `CREATOR_LLM` is missing or is not usable:
-when it is not an `https:` address, except that `http:` is accepted for `localhost`, `127.0.0.1`
-and `[::1]`, or when it has a query, a fragment, a user name or a password, which the forward's
-address would drop. It is also off when `CREATOR_LLM_SECRET` is missing, shorter than 32
-characters, longer than 256 characters, or has another character. A setting that is present but
-not usable, or a missing secret for a usable service, is logged with `console.error`, once for
-each request that reaches the handlers; not for `/favicon.ico`, `/robots.txt` and `/.rum/…`,
-which the worker answers before. While the mode is off, no request is answered differently than
-without the creator: `?creator` changes nothing, and an address under `/.creator/` is read as any
-other.
+The mode is on for a request only when the service and secret are usable, both the request's org
+and site are non-empty strings, and `CREATOR_SITES` names that page site. It is off when
+`CREATOR_LLM` is missing or is not usable: when it is not an `https:` address, except that
+`http:` is accepted for `localhost`, `127.0.0.1` and `[::1]`, or when it has a query, a fragment,
+a user name or a password, which the forward's address would drop. It is also off when
+`CREATOR_LLM_SECRET` is missing, shorter than 32 characters, longer than 256 characters, or has
+another character; and for every site when `CREATOR_SITES` is missing, empty or has no usable
+entry. An entry of another form is ignored. A service setting that is present but not usable, or
+a missing or unusable secret for a usable service, is logged with `console.error`. Only when the
+service and secret are usable are the sites setting's entries read; a line then says that an
+unusable string entry is ignored, or that a non-string setting is not used and the creator is on
+for no site. A line is written once for each request that reaches the handlers; not for
+`/favicon.ico`, `/robots.txt` and `/.rum/…`, which the worker answers before. No line repeats a
+setting's value. While the mode is off for a site, no request is answered differently than without
+the creator: `?creator` changes nothing, and an address under `/.creator/` is read as any other.
 
-The layer adds two scripts at the end of the body. The first sets `window.__SL_PAGE_URL` to
-the address on the preview host of the document that was read (lower-case in its path, and an
-`index` as its folder; on localhost, the org and site keep the case that was typed), and adds
-`?creator` to links (`a` and `area`) to other pages of the same origin,
-so the mode stays on. The second loads the overlay from `/.creator/llm/overlay.js`. On
-localhost, these addresses start with `/{org}/{site}`. Its `data-auth` is `forwarded`.
+The layer adds two classic scripts to the head, immediately before its first script that has a
+`src` or whose `type`, without surrounding blanks and without regard to case, is `module`, or at
+the head's end when it has neither. Inline classic scripts before that place stay there. An import
+map before the first module also stays before the creator's scripts. This ordering is harmless
+either way for the creator's scripts: import maps affect module specifiers, while both creator
+scripts are classic. The first sets
+`window.__SL_PAGE_URL` to the address of the document that was read, on the `aem.page` host of the
+site the overlay works on: the page's own site, or its `{site}-creator` site when that second site
+is used. The path is lower-case, and an `index` is its folder; on localhost, the org and site keep
+the case that was typed. It also adds `?creator` to links (`a` and `area`) to other pages of the
+same origin, so the mode stays on. The creator service keeps what belongs to a page under this
+address and reads that site's code there. The address in the browser is on the preview's own host
+and differs from this address, so the overlay cannot derive it and the worker provides it. The
+second script loads the overlay from `/.creator/llm/overlay.js` with `defer`, so it runs after
+parsing and before deferred and module scripts that follow it and are not `async`. On localhost,
+these addresses start with `/{org}/{site}`. Its `data-auth` is `forwarded`.
 
 A site can provide a second site named `{site}-creator` for creator changes.
 On `main`, when the page's site does not use the source bus, the overlay uses the second site if it
@@ -74,9 +91,9 @@ exists, does not use the source bus and reads the same DA folder as the page's s
 the owner and repository of their code, and those pairs differ; and the second site has a
 `head.html` that is not empty. Otherwise the page's own site is used. If the lookup of the second
 site fails, the failure is logged as a warning and the page's own site is used. The overlay receives
-the second site's preview address for the current page.
+the second site's `aem.page` address for the current page.
 The rendered page, its head and code, and the creator service forward still belong to the original
-site.
+site. `CREATOR_SITES` is checked against that original page site, not the second site.
 
 While the mode is on, every address under `/.creator/` belongs to the creator as the store
 reads it: first decoded, then lower-cased, then without empty segments. This includes
@@ -101,8 +118,7 @@ forward carries `cache-control: no-store`, `x-content-type-options: nosniff`,
 
 It refuses, with a JSON `{ "error": "…" }`:
 
-- any other address under `/.creator/`, in any case, and every one on a name without a site
-  (404),
+- any other address under `/.creator/`, in any case (404),
 - methods other than `GET` and `POST` (405),
 - a request that does not come from a page of the same origin (403): with `sec-fetch-site`,
   anything but `same-origin` (`none`, a link opened by the author, too); a navigation
@@ -133,6 +149,9 @@ It refuses, with a JSON `{ "error": "…" }`:
 - a `POST` body that does not arrive within 30 seconds (408), or that breaks off before it ends
   (400),
 - a service that cannot be reached, sends no headers within 30 seconds, or redirects (502).
+
+A request whose name does not contain both a non-empty org and a non-empty site is not the
+creator's. The normal handlers answer it exactly as they do without the creator.
 
 ## Developing locally
 

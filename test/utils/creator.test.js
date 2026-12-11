@@ -27,14 +27,24 @@ const TOO_LONG_SECRET = SECRET.padEnd(257, '0');
 // the name the overlay reads the page's address from
 const PAGE_URL_GLOBAL = '__SL_PAGE_URL';
 
-const layered = (target = { pageUrl: PAGE, apiBase: API }, nonce = undefined) => {
-  const tree = fromHtml('<html><head></head><body><main><p>content</main><script src="/site.js"></script></body></html>');
+const layered = (
+  target = { pageUrl: PAGE, apiBase: API },
+  nonce = undefined,
+  html = '<html><head><meta name="site"><script src="/site.js" defer></script></head><body><main><p>content</main></body></html>',
+) => {
+  const tree = fromHtml(html);
   creator.applyCreatorToDocument(tree, target, nonce);
   // parsed again, so what is asserted is what a browser would read
   return fromHtml(toHtml(tree, { allowDangerousHtml: true }));
 };
 
-const bodyElements = (tree) => select('body', tree).children.filter((n) => n.type === 'element');
+const headElements = (tree) => select('head', tree).children.filter((n) => n.type === 'element');
+
+const creatorScripts = (tree) => {
+  const scripts = selectAll('head script', tree);
+  const overlay = scripts.findIndex((node) => node.properties.src?.endsWith('/overlay.js'));
+  return overlay === -1 ? [] : scripts.slice(overlay - 1, overlay + 1);
+};
 
 const scriptText = (node) => node.children.map((c) => c.value).join('');
 
@@ -199,39 +209,135 @@ describe('creator layer', () => {
       assert.strictEqual(setting.service.href, 'http://localhost:4330/');
       assert.strictEqual(setting.secret, secret);
     });
+
+    describe('the sites setting', () => {
+      const enabled = (sites, org = 'myorg', site = 'mysite') => creator.isCreatorEnabled({
+        CREATOR_LLM: 'http://localhost:4330',
+        CREATOR_LLM_SECRET: SECRET,
+        CREATOR_SITES: sites,
+      }, { org, site });
+
+      [
+        ['*', 'any-org', 'any-site'],
+        ['myorg/*', 'myorg', 'any-site'],
+        ['myorg/mysite', 'myorg', 'mysite'],
+        [' other/site , MYORG/MYSITE ', 'myorg', 'mysite'],
+      ].forEach(([sites, org, site]) => {
+        it(`enables ${org}/${site} with ${JSON.stringify(sites)}`, () => {
+          assert.strictEqual(enabled(sites, org, site), true);
+        });
+      });
+
+      [
+        undefined,
+        '',
+        '   ',
+        ', ,',
+        'other/site',
+        'other/*',
+        'myorg',
+        'myorg/',
+        '/mysite',
+        '*/mysite',
+        '*/*',
+        'myorg*/*',
+        'myorg/**',
+        'myorg/mysite/other',
+        'https://myorg/mysite',
+      ].forEach((sites) => {
+        it(`does not enable myorg/mysite with ${JSON.stringify(sites)}`, () => {
+          assert.strictEqual(enabled(sites), false);
+        });
+      });
+
+      it('does not enable a site with a non-string setting, and says why without repeating it', () => {
+        const env = {
+          CREATOR_LLM: 'http://localhost:4330',
+          CREATOR_LLM_SECRET: SECRET,
+          CREATOR_SITES: null,
+        };
+        const setting = creator.readCreatorSetting(env);
+
+        assert.strictEqual(creator.isCreatorEnabled(env, { org: 'myorg', site: 'mysite' }), false);
+        assert.strictEqual(setting.setting, 'CREATOR_SITES');
+        assert.match(setting.unusable, /not a string/);
+        assert.doesNotMatch(setting.unusable, /null/);
+      });
+
+      ['*', 'myorg/*'].forEach((sites) => {
+        [
+          ['an empty org', '', 'mysite'],
+          ['an empty site', 'myorg', ''],
+        ].forEach(([what, org, site]) => {
+          it(`does not enable ${what} with ${sites}`, () => {
+            assert.strictEqual(enabled(sites, org, site), false);
+          });
+        });
+      });
+
+      it('uses valid entries and reports an unusable entry without repeating it', () => {
+        const env = {
+          CREATOR_LLM: 'http://localhost:4330',
+          CREATOR_LLM_SECRET: SECRET,
+          CREATOR_SITES: 'myorg/mysite, not/a/site',
+        };
+        const setting = creator.readCreatorSetting(env);
+
+        assert.strictEqual(creator.isCreatorEnabled(env, { org: 'myorg', site: 'mysite' }), true);
+        assert.strictEqual(setting.setting, 'CREATOR_SITES');
+        assert.match(setting.unusable, /entry/);
+        assert.doesNotMatch(setting.unusable, /not\/a\/site/);
+      });
+
+      it('does not enable a site unless the service and secret are usable too', () => {
+        assert.strictEqual(creator.isCreatorEnabled({
+          CREATOR_LLM: 'ftp://creator.example',
+          CREATOR_LLM_SECRET: SECRET,
+          CREATOR_SITES: '*',
+        }, { org: 'myorg', site: 'mysite' }), false);
+        assert.strictEqual(creator.isCreatorEnabled({
+          CREATOR_LLM: 'http://localhost:4330',
+          CREATOR_LLM_SECRET: 'too-short',
+          CREATOR_SITES: '*',
+        }, { org: 'myorg', site: 'mysite' }), false);
+      });
+    });
   });
 
   describe('the two scripts', () => {
-    it('appends an inline script and the overlay at the end of the body, in this order', () => {
-      const elements = bodyElements(layered());
+    it('puts the inline script and overlay before the first external head script, in this order', () => {
+      const tree = layered();
+      const elements = headElements(tree);
       assert.deepStrictEqual(
         elements.map((n) => [n.tagName, n.properties.src ?? null]),
-        [['main', null], ['script', '/site.js'], ['script', null], ['script', `${API}/overlay.js`]],
+        [['meta', null], ['script', null], ['script', `${API}/overlay.js`], ['script', '/site.js']],
       );
+      assert.strictEqual(selectAll('body script', tree).length, 0);
     });
 
     // two forward addresses, so an address fixed in the code cannot pass
     [API, 'https://localhost:4712/myorg/mysite/.creator/llm'].forEach((apiBase) => {
-      it(`loads the overlay from ${apiBase} as a classic script that can read document.currentScript`, () => {
-        const overlay = bodyElements(layered({ pageUrl: PAGE, apiBase })).at(-1);
+      it(`loads the overlay from ${apiBase} as a deferred classic script that can read document.currentScript`, () => {
+        const [, overlay] = creatorScripts(layered({ pageUrl: PAGE, apiBase }));
         assert.deepStrictEqual(overlay.properties, {
           src: `${apiBase}/overlay.js`,
           dataApi: apiBase,
           dataMode: 'viewer',
           dataAuth: 'forwarded',
+          defer: true,
         });
       });
     });
 
     it('makes the inline script a classic script', () => {
-      const inline = bodyElements(layered()).at(-2);
+      const [inline] = creatorScripts(layered());
       assert.strictEqual(inline.tagName, 'script');
       assert.deepStrictEqual(inline.properties, {});
       assert.ok(scriptText(inline).length > 0);
     });
 
     it('puts the nonce on both scripts when there is one', () => {
-      const [inline, overlay] = bodyElements(layered(undefined, 'n0nce')).slice(-2);
+      const [inline, overlay] = creatorScripts(layered(undefined, 'n0nce'));
       assert.strictEqual(inline.properties.nonce, 'n0nce');
       assert.strictEqual(overlay.properties.nonce, 'n0nce');
     });
@@ -239,6 +345,78 @@ describe('creator layer', () => {
     it('puts no nonce on either script when there is none', () => {
       const tree = layered();
       assert.strictEqual(selectAll('script[nonce]', tree).length, 0);
+    });
+
+    it('puts both scripts at the end of a head without an external script', () => {
+      const tree = layered(undefined, undefined, '<html><head><meta name="site"><style>p{}</style></head><body><main></main></body></html>');
+
+      assert.deepStrictEqual(
+        headElements(tree).map((node) => [node.tagName, node.properties.src ?? null]),
+        [['meta', null], ['style', null], ['script', null], ['script', `${API}/overlay.js`]],
+      );
+    });
+
+    it('puts both scripts before an inline module at the start of the head', () => {
+      const tree = layered(undefined, undefined, '<html><head><script type="module">import "/site.js";</script><meta name="site"></head><body></body></html>');
+
+      assert.deepStrictEqual(
+        selectAll('head script', tree).map((node) => [node.properties.src ?? null, node.properties.type ?? null]),
+        [[null, null], [`${API}/overlay.js`, null], [null, 'module']],
+      );
+    });
+
+    it('puts both scripts before a module whose type has blanks and mixed case', () => {
+      const tree = layered(undefined, undefined, '<html><head><script type=" Module ">import "/site.js";</script><meta name="site"></head><body></body></html>');
+
+      assert.deepStrictEqual(
+        selectAll('head script', tree).map((node) => [node.properties.src ?? null, node.properties.type ?? null]),
+        [[null, null], [`${API}/overlay.js`, null], [null, ' Module ']],
+      );
+    });
+
+    it('leaves an inline classic script before the creator scripts', () => {
+      const tree = layered(undefined, undefined, '<html><head><script>window.site = true;</script><script type="module">import "/site.js";</script></head><body></body></html>');
+
+      assert.deepStrictEqual(
+        selectAll('head script', tree).map((node) => [node.properties.src ?? null, node.properties.type ?? null]),
+        [[null, null], [null, null], [`${API}/overlay.js`, null], [null, 'module']],
+      );
+      assert.match(scriptText(selectAll('head script', tree)[0]), /window\.site/);
+    });
+
+    it('leaves an import map before the creator scripts when it precedes the first module', () => {
+      const tree = layered(undefined, undefined, '<html><head><script type="importmap">{"imports":{}}</script><script type="module">import "/site.js";</script></head><body></body></html>');
+
+      assert.deepStrictEqual(
+        selectAll('head script', tree).map((node) => [node.properties.src ?? null, node.properties.type ?? null]),
+        [[null, 'importmap'], [null, null], [`${API}/overlay.js`, null], [null, 'module']],
+      );
+    });
+
+    it('does not move the scripts after an import map that follows the first external script', () => {
+      const tree = layered(undefined, undefined, '<html><head><script src="/site.js" defer></script><script type="importmap">{"imports":{}}</script></head><body></body></html>');
+
+      assert.deepStrictEqual(
+        selectAll('head script', tree).map((node) => [node.properties.src ?? null, node.properties.type ?? null]),
+        [[null, null], [`${API}/overlay.js`, null], ['/site.js', null], [null, 'importmap']],
+      );
+    });
+
+    it('fails like quick-edit when the document has no head', () => {
+      const tree = {
+        type: 'root',
+        children: [{
+          type: 'element',
+          tagName: 'body',
+          properties: {},
+          children: [],
+        }],
+      };
+
+      assert.throws(
+        () => creator.applyCreatorToDocument(tree, { pageUrl: PAGE, apiBase: API }),
+        TypeError,
+      );
     });
   });
 
@@ -260,7 +438,7 @@ describe('creator layer', () => {
         },
       };
       context.window = context;
-      const inline = bodyElements(layered()).at(-2);
+      const [inline] = creatorScripts(layered());
       vm.runInNewContext(scriptText(inline), context);
       // the clicked element is a link of `tagName`; closest() finds it only if the selector
       // names that element with an href
@@ -476,7 +654,7 @@ describe('creator layer', () => {
     });
 
     it('is what the inline script hands the overlay', () => {
-      const inline = bodyElements(layered()).at(-2);
+      const [inline] = creatorScripts(layered());
       const context = { document: { addEventListener() {} } };
       context.window = context;
       vm.runInNewContext(scriptText(inline), context);
@@ -492,10 +670,10 @@ describe('creator layer', () => {
     ].forEach((address) => {
       it(`keeps ${JSON.stringify(address)} inside the string`, () => {
         const tree = layered({ pageUrl: address, apiBase: API });
-        const scripts = selectAll('body script', tree);
+        const scripts = selectAll('head script', tree);
         assert.strictEqual(scripts.length, 3, 'the site script and the two creator scripts');
-        assert.strictEqual(scripts[2].properties.src, `${API}/overlay.js`);
-        const text = scriptText(scripts[1]);
+        assert.strictEqual(scripts[1].properties.src, `${API}/overlay.js`);
+        const text = scriptText(scripts[0]);
         assert.ok(!/[\u2028\u2029]/.test(text), 'no raw line separator');
         const context = { document: { addEventListener() {} } };
         context.window = context;

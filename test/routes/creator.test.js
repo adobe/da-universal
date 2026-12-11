@@ -19,6 +19,11 @@ const PAGE = 'https://main--site--org.preview.da.live';
 const AUTH = { authorization: 'Bearer t' };
 const SECRET = 'made-up-forward-secret-000000000';
 const LIMIT = 4 * 1024 * 1024;
+const ON = {
+  CREATOR_LLM: SERVICE,
+  CREATOR_LLM_SECRET: SECRET,
+  CREATOR_SITES: '*',
+};
 
 const ok = () => new Response('{"ok":true}', { status: 200, headers: { 'content-type': 'application/json' } });
 
@@ -32,7 +37,7 @@ const forward = async (path, {
   headers = AUTH,
   body,
   reader,
-  env = { CREATOR_LLM: SERVICE, CREATOR_LLM_SECRET: SECRET },
+  env = ON,
   service = ok,
   origin = PAGE,
   daCtx: patch = {},
@@ -169,12 +174,28 @@ describe('the creator forward', () => {
   });
 
   describe('which requests are its own', () => {
-    const on = { CREATOR_LLM: SERVICE, CREATOR_LLM_SECRET: SECRET };
+    const on = ON;
     const owns = (env, path) => isCreatorRequest({ env, daCtx: getDaCtx(new Request(`${PAGE}${path}`)) });
+    const creatorPaths = [
+      '/.creator/',
+      '/.creator/llm/overlay.js',
+      '/.creator/other.js',
+      '/.creator/llm',
+      '/.CREATOR/llm/x',
+      '/.Creator/notes',
+      '//.creator/notes',
+      '//.CREATOR/llm/x',
+      '/.%63reator/llm/x',
+      '/%2Ecreator/notes',
+      '/.%43reator/llm/x',
+      '/%2f.creator/llm/x',
+      '/%2F%2F.Creator/notes',
+      '/.creator%2Fllm/x',
+    ];
 
     // the store reads a path decoded, lower-cased and without empty segments, so
     // these reach the same documents
-    ['/.creator/', '/.creator/llm/overlay.js', '/.creator/other.js', '/.creator/llm', '/.CREATOR/llm/x', '/.Creator/notes', '//.creator/notes', '//.CREATOR/llm/x', '/.%63reator/llm/x', '/%2Ecreator/notes', '/.%43reator/llm/x', '/%2f.creator/llm/x', '/%2F%2F.Creator/notes', '/.creator%2Fllm/x'].forEach((path) => {
+    creatorPaths.forEach((path) => {
       it(`claims ${path} with the setting`, () => {
         assert.strictEqual(owns(on, path), true);
       });
@@ -198,11 +219,29 @@ describe('the creator forward', () => {
       { CREATOR_LLM: SERVICE },
       { CREATOR_LLM: SERVICE, CREATOR_LLM_SECRET: 'made-up-forward-secret-00000000' },
       { CREATOR_LLM: SERVICE, CREATOR_LLM_SECRET: 'made-up-forward-secret-00000000,' },
+      { CREATOR_LLM: SERVICE, CREATOR_LLM_SECRET: SECRET },
+      { CREATOR_LLM: SERVICE, CREATOR_LLM_SECRET: SECRET, CREATOR_SITES: '' },
+      { CREATOR_LLM: SERVICE, CREATOR_LLM_SECRET: SECRET, CREATOR_SITES: 'other/site' },
+      { CREATOR_LLM: SERVICE, CREATOR_LLM_SECRET: SECRET, CREATOR_SITES: 'org' },
     ].forEach((env) => {
       it(`claims nothing with ${JSON.stringify(env)}`, () => {
-        ['/.creator/', '/.creator/llm/overlay.js', '/.CREATOR/llm/x'].forEach((path) => {
+        creatorPaths.forEach((path) => {
           assert.strictEqual(owns(env, path), false, path);
         });
+      });
+    });
+
+    [
+      ['org/site', true],
+      ['ORG/SITE', true],
+      ['org/*', true],
+      ['*', true],
+      ['other/site', false],
+      ['other/*', false],
+      ['org/site-creator', false],
+    ].forEach(([sites, expected]) => {
+      it(`${expected ? 'claims' : 'leaves'} the creator path with CREATOR_SITES=${sites}`, () => {
+        assert.strictEqual(owns({ ...ON, CREATOR_SITES: sites }, '/.creator/llm/overlay.js'), expected);
       });
     });
   });
@@ -218,6 +257,9 @@ describe('the creator forward', () => {
       { CREATOR_LLM: `${SERVICE}/?key=1`, CREATOR_LLM_SECRET: SECRET },
       { CREATOR_LLM: SERVICE },
       { CREATOR_LLM: SERVICE, CREATOR_LLM_SECRET: 'made-up-forward-secret-00000000' },
+      { CREATOR_LLM: SERVICE, CREATOR_LLM_SECRET: SECRET },
+      { CREATOR_LLM: SERVICE, CREATOR_LLM_SECRET: SECRET, CREATOR_SITES: '' },
+      { CREATOR_LLM: SERVICE, CREATOR_LLM_SECRET: SECRET, CREATOR_SITES: 'other/site' },
     ].forEach((env) => {
       ['GET', 'POST'].forEach((method) => {
         it(`answers a ${method} with 404 and asks nothing with ${JSON.stringify(env)}`, async () => {
@@ -581,7 +623,7 @@ describe('the creator forward', () => {
     ].forEach((path) => {
       it(`refuses a path ${JSON.stringify(path)} that would leave the setting's path with 400`, async () => {
         const { res, fetched } = await forward('/.creator/llm/x', {
-          env: { CREATOR_LLM: `${SERVICE}/v1`, CREATOR_LLM_SECRET: SECRET },
+          env: { CREATOR_LLM: `${SERVICE}/v1`, CREATOR_LLM_SECRET: SECRET, CREATOR_SITES: '*' },
           daCtx: { path },
         });
 
@@ -802,7 +844,7 @@ describe('the creator forward', () => {
     ].forEach(([setting, path, expected]) => {
       it(`sends a GET of ${path} to ${expected} with the service at ${setting}`, async () => {
         const { fetched } = await forward(path, {
-          env: { CREATOR_LLM: setting, CREATOR_LLM_SECRET: SECRET },
+          env: { CREATOR_LLM: setting, CREATOR_LLM_SECRET: SECRET, CREATOR_SITES: '*' },
         });
 
         assert.strictEqual(fetched.length, 1);
@@ -816,7 +858,7 @@ describe('the creator forward', () => {
         method: 'POST',
         headers: { ...AUTH, 'content-type': 'application/json' },
         body: '{"say":"make it blue"}',
-        env: { CREATOR_LLM: `${SERVICE}/v1`, CREATOR_LLM_SECRET: SECRET },
+        env: { CREATOR_LLM: `${SERVICE}/v1`, CREATOR_LLM_SECRET: SECRET, CREATOR_SITES: '*' },
       });
 
       assert.strictEqual(fetched[0].request.method, 'POST');

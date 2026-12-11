@@ -26,8 +26,8 @@ import {
   applyCreatorToDocument,
   getCreatorApiBase,
   getCreatorPageUrl,
-  getCreatorService,
   getCreatorSite,
+  isCreatorEnabled,
 } from '../utils/creator.js';
 import {
   daResp, empty503, get401, get404, get415, get503, head401, head404, post404, post405, post503,
@@ -173,11 +173,11 @@ async function sourceGet({ req, env, daCtx }) {
   }
 
   // determine the request type before `req` is reassigned to the admin request.
-  // the creator mode, when its service is usable, replaces every other layer; quick-edit comes
-  // next; UE is gated on its hosted suffixes or configured local host; preview hosts render the
-  // composed page as-is.
+  // the creator mode, when its settings enable this site, replaces every other layer; quick-edit
+  // comes next; UE is gated on its hosted suffixes or configured local host; preview hosts render
+  // the composed page as-is.
   const url = new URL(req.url);
-  const isCreator = url.searchParams.has('creator') && getCreatorService(env) !== undefined;
+  const isCreator = url.searchParams.has('creator') && isCreatorEnabled(env, daCtx);
   const isQuickEdit = url.searchParams.has('quick-edit');
   const isUE = url.hostname.endsWith('.ue.da.live')
     || url.hostname.endsWith('.stage-ue.da.live')

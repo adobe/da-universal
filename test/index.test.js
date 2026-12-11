@@ -229,6 +229,7 @@ describe('worker fetch handler', () => {
     const SETTING = {
       CREATOR_LLM: 'http://localhost:4330',
       CREATOR_LLM_SECRET: 'made-up-forward-secret-000000000',
+      CREATOR_SITES: '*',
     };
     let worker;
 
@@ -297,6 +298,7 @@ describe('worker fetch handler', () => {
     const env = {
       CREATOR_LLM: 'http://localhost:4330',
       CREATOR_LLM_SECRET: 'made-up-forward-secret-000000000',
+      CREATOR_SITES: '*',
     };
     let worker;
 
@@ -508,6 +510,26 @@ describe('worker fetch handler', () => {
         { CREATOR_LLM: 'http://localhost:4330', CREATOR_LLM_SECRET: 'made-up-forward-secret-00000000é' },
         { setting: 'CREATOR_LLM_SECRET', reason: /character it cannot have/, hidden: /made-up|00000000|é/ },
       ],
+      [
+        'without the sites setting',
+        { CREATOR_LLM: 'http://localhost:4330', CREATOR_LLM_SECRET: SECRET },
+        undefined,
+      ],
+      [
+        'with an empty sites setting',
+        { CREATOR_LLM: 'http://localhost:4330', CREATOR_LLM_SECRET: SECRET, CREATOR_SITES: '' },
+        undefined,
+      ],
+      [
+        'with a sites setting that names another site',
+        { CREATOR_LLM: 'http://localhost:4330', CREATOR_LLM_SECRET: SECRET, CREATOR_SITES: 'other/site' },
+        undefined,
+      ],
+      [
+        'with a sites setting that has no usable entry',
+        { CREATOR_LLM: 'http://localhost:4330', CREATOR_LLM_SECRET: SECRET, CREATOR_SITES: 'org, */site' },
+        { setting: 'CREATOR_SITES', reason: /entry/, hidden: /org,|\*\/site/ },
+      ],
     ].forEach(([title, env, log]) => {
       describe(title, () => {
         BEFORE.forEach(([method, url, before]) => {
@@ -537,14 +559,28 @@ describe('worker fetch handler', () => {
       });
     });
 
+    it('says that a non-string sites setting is not used and the creator is on for no site', async () => {
+      await send('GET', `${HOSTED}/products/`, {
+        CREATOR_LLM: 'http://localhost:4330',
+        CREATOR_LLM_SECRET: SECRET,
+        CREATOR_SITES: null,
+      });
+
+      assert.strictEqual(errors.length, 1);
+      assert.match(errors[0], /CREATOR_SITES is not a string/);
+      assert.match(errors[0], /the setting is not used by the creator, which is on for no site/);
+      assert.doesNotMatch(errors[0], /null/);
+    });
+
     // the same harness with the setting, so a recorder that is never wired cannot pass the above
     describe('with a usable setting', () => {
       ['GET', 'HEAD', 'POST', 'OPTIONS', 'PUT'].forEach((method) => {
-        [`${HOSTED}/.creator/llm/api/x`, `${LOCAL}/org/site/.creator/llm/api/x`, `${NO_SITE}/.creator/llm/api/x`].forEach((url) => {
+        [`${HOSTED}/.creator/llm/api/x`, `${LOCAL}/org/site/.creator/llm/api/x`].forEach((url) => {
           it(`enters the creator for ${method} ${url}, and says nothing`, async () => {
             const res = await send(method, url, {
               CREATOR_LLM: 'http://localhost:4330',
               CREATOR_LLM_SECRET: SECRET,
+              CREATOR_SITES: '*',
             });
 
             assert.strictEqual(res.status, 200);
@@ -561,10 +597,71 @@ describe('worker fetch handler', () => {
             const res = await send(method, url, {
               CREATOR_LLM: 'http://localhost:4330',
               CREATOR_LLM_SECRET: SECRET,
+              CREATOR_SITES: '*',
             });
 
             assert.strictEqual(res.status, 200);
             assert.deepStrictEqual(seen, ['creator']);
+          });
+        });
+      });
+
+      it('uses a valid site entry and logs an unusable entry once', async () => {
+        const res = await send('GET', `${HOSTED}/.creator/llm/api/x`, {
+          CREATOR_LLM: 'http://localhost:4330',
+          CREATOR_LLM_SECRET: SECRET,
+          CREATOR_SITES: 'org/site, not/a/site',
+        });
+
+        assert.strictEqual(res.status, 200);
+        assert.deepStrictEqual(seen, ['creator']);
+        assert.strictEqual(errors.length, 1);
+        assert.match(errors[0], /CREATOR_SITES/);
+        assert.match(errors[0], /entry/);
+        assert.match(errors[0], /the unusable entry is ignored by the creator/);
+        assert.doesNotMatch(errors[0], /not used/);
+        assert.doesNotMatch(errors[0], /not\/a\/site/);
+      });
+    });
+
+    describe('with a usable setting on a request that does not name both an org and a site', () => {
+      const unnamed = [
+        ['an empty site', HOSTED.replace('--site--', '----')],
+        ['an empty org', `${LOCAL}//site`],
+      ];
+      const requests = [
+        ['GET', '/.creator/llm/overlay.js'],
+        ['GET', '/.creator/notes'],
+        ['OPTIONS', '/.creator/llm/api/x'],
+        ['PUT', '/.creator/llm/api/x'],
+      ];
+
+      unnamed.forEach(([what, base]) => {
+        ['*', 'org/*'].forEach((sites) => {
+          requests.forEach(([method, path]) => {
+            it(
+              `answers ${method} ${path} with ${what} exactly as without the creator when CREATOR_SITES is ${sites}`,
+              async () => {
+                const beforeRes = await send(method, `${base}${path}`, {});
+                const before = {
+                  status: beforeRes.status,
+                  body: await beforeRes.text(),
+                  routes: [...seen],
+                };
+                seen = [];
+
+                const res = await send(method, `${base}${path}`, {
+                  CREATOR_LLM: 'http://localhost:4330',
+                  CREATOR_LLM_SECRET: SECRET,
+                  CREATOR_SITES: sites,
+                });
+
+                assert.strictEqual(res.status, before.status);
+                assert.strictEqual(await res.text(), before.body);
+                assert.deepStrictEqual(seen, before.routes);
+                assert.deepStrictEqual(errors, []);
+              },
+            );
           });
         });
       });

@@ -17,16 +17,60 @@ import getSiteConfig from '../storage/site.js';
 /** The path, after `/{org}/{site}` on localhost, under which the creator's service is reached. */
 export const CREATOR_API_PATH = '/.creator/llm';
 
+const SITE_NAME = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+
+function readCreatorSites(value) {
+  if (value === undefined || value === '') return { sites: [] };
+  if (typeof value !== 'string') {
+    return {
+      setting: 'CREATOR_SITES',
+      unusable: 'is not a string',
+    };
+  }
+
+  let hasUnusable = false;
+  const sites = value.split(',').reduce((usable, raw) => {
+    const entry = raw.trim().toLowerCase();
+    if (!entry) return usable;
+    if (entry === '*') {
+      usable.push(entry);
+      return usable;
+    }
+    const parts = entry.split('/');
+    if (parts.length === 2
+      && SITE_NAME.test(parts[0])
+      && (parts[1] === '*' || SITE_NAME.test(parts[1]))) {
+      usable.push(entry);
+    } else {
+      hasUnusable = true;
+    }
+    return usable;
+  }, []);
+
+  return {
+    sites,
+    ...(hasUnusable ? {
+      setting: 'CREATOR_SITES',
+      unusable: 'has an entry that is not *, org/* or org/site',
+    } : {}),
+  };
+}
+
 /**
- * Reads the creator's service and forwarding secret from the `CREATOR_LLM` and
- * `CREATOR_LLM_SECRET` settings. The service is not used when its address is not https:, except
- * for http: on this computer, or when building the forward's address would drop a part of it
- * without a word: a query, a fragment, a user name or a password. The secret is not used when it
- * is missing, shorter than 32 characters, longer than 256, or has a character outside its grammar.
+ * Reads the creator's service, forwarding secret and enabled sites. The service is not used when
+ * its address is not https:, except for http: on this computer, or when building the forward's
+ * address would drop a part of it without a word: a query, a fragment, a user name or a password.
+ * The secret is not used when it is missing, shorter than 32 characters, longer than 256, or has a
+ * character outside its grammar. A site entry is not used unless it is *, org/* or org/site.
  * @param {object} env
- * @returns {{ service?: URL, secret?: string, setting?: string, unusable?: string }} the service
- * and secret; or the name of a setting that is not used and why, without repeating its value;
- * neither when the service is not set
+ * @returns {{
+ *   service?: URL,
+ *   secret?: string,
+ *   sites?: string[],
+ *   setting?: string,
+ *   unusable?: string,
+ * }} the usable values; and the name of a setting with an unusable value and why, without
+ * repeating its value; neither when the service is not set
  */
 export function readCreatorSetting(env) {
   if (!env?.CREATOR_LLM) return {};
@@ -65,7 +109,7 @@ export function readCreatorSetting(env) {
   if (/[^A-Za-z0-9._~+/=-]/.test(secret)) {
     return { setting: 'CREATOR_LLM_SECRET', unusable: 'has a character it cannot have' };
   }
-  return { service: url, secret };
+  return { service: url, secret, ...readCreatorSites(env.CREATOR_SITES) };
 }
 
 /**
@@ -74,6 +118,26 @@ export function readCreatorSetting(env) {
  */
 export function getCreatorService(env) {
   return readCreatorSetting(env).service;
+}
+
+function siteIsNamed(sites, daCtx) {
+  if (!Array.isArray(sites) || typeof daCtx?.org !== 'string' || typeof daCtx?.site !== 'string') {
+    return false;
+  }
+  if (!daCtx.org.length || !daCtx.site.length) return false;
+  const org = daCtx.org.toLowerCase();
+  const site = daCtx.site.toLowerCase();
+  return sites.includes('*') || sites.includes(`${org}/*`) || sites.includes(`${org}/${site}`);
+}
+
+/**
+ * @param {object} env
+ * @param {object} daCtx
+ * @returns {boolean} whether all settings are usable and the request's page site is named
+ */
+export function isCreatorEnabled(env, daCtx) {
+  const { service, secret, sites } = readCreatorSetting(env);
+  return Boolean(service && secret && siteIsNamed(sites, daCtx));
 }
 
 /**
@@ -185,21 +249,32 @@ function inlineScript(pageUrl) {
 }
 
 /**
- * Appends the creator's overlay to the end of the body.
+ * Inserts the creator's scripts before the first external or module head script, or at the
+ * head's end.
  * @param {import('hast').Root} tree The document tree (mutated in place)
  * @param {{ pageUrl: string, apiBase: string }} target
  * @param {string | undefined} [nonce] CSP nonce for injected scripts
  */
 export function applyCreatorToDocument(tree, { pageUrl, apiBase }, nonce) {
   const withNonce = nonce === undefined ? {} : { nonce };
-  select('body', tree).children.push(
+  const scripts = [
     h('script', withNonce, inlineScript(pageUrl)),
     h('script', {
       src: `${apiBase}/overlay.js`,
       'data-api': apiBase,
       'data-mode': 'viewer',
       'data-auth': 'forwarded',
+      defer: true,
       ...withNonce,
     }),
+  ];
+  const head = select('head', tree);
+  const firstAfterParsing = head.children.findIndex(
+    (node) => node.tagName === 'script'
+      && (node.properties.src !== undefined
+        || (typeof node.properties.type === 'string'
+          && node.properties.type.trim().toLowerCase() === 'module')),
   );
+  const position = firstAfterParsing === -1 ? head.children.length : firstAfterParsing;
+  head.children.splice(position, 0, ...scripts);
 }

@@ -10,7 +10,7 @@ secrets = { required = ["HLX_CONFIG_SERVICE_TOKEN"] }
 port = 4712
 
 [env.dev]
-vars = { ENVIRONMENT = "dev", UE_HOST = "localhost:4712", UE_SERVICE = "https://localhost:8000", DA_ADMIN = "https://admin.da.live", AEM_API = "https://api.aem.live", HLX_CONFIG_SERVICE = "http://localhost:4713", CREATOR_LLM = "http://localhost:4330" }
+vars = { ENVIRONMENT = "dev", UE_HOST = "localhost:4712", UE_SERVICE = "https://localhost:8000", DA_ADMIN = "https://admin.da.live", AEM_API = "https://api.aem.live", HLX_CONFIG_SERVICE = "http://localhost:4713", CREATOR_LLM = "http://localhost:4330", CREATOR_SITES = "*" }
 services = [{ binding = "daadmin", service = "da-admin-local" }]
 # the list is also what wrangler binds from .dev.vars.dev, so an empty one leaves the worker
 # with no token and every lookup 401s. running against the stand-in warns that it is missing
