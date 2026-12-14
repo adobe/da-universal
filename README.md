@@ -46,7 +46,8 @@ reaches a preview site. Any preview host can run its own JS, and an attacker cou
 2. The login host shows a page that names the site and asks the author to continue. The page can't be
    framed (`frame-ancestors 'none'`, `X-Frame-Options: DENY`). Continue submits a form, `POST /.login`, to
    the login host. That POST is accepted only with `Sec-Fetch-Site: same-origin` and
-   `Origin: https://login.preview.da.live`, so no other site can skip the page.
+   `Origin: https://login.preview.da.live`, so no other site can skip the page. The page sends
+   `Referrer-Policy: same-origin`; with `no-referrer` the browser would send `Origin: null` on that POST.
 3. The login host sets a `__Host-login_nonce_<hash>` cookie (`HttpOnly; Secure; SameSite=Lax; Path=/`,
    10 minutes) and redirects to IMS. Each attempt has its own cookie, named after the start of the nonce
    hash, so logins started in two tabs don't interfere. Because of the `__Host-` prefix, no preview site can

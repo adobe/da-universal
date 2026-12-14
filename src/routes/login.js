@@ -139,7 +139,10 @@ export function confirmLogin({ req, env }) {
     + `<p><a href="https://${site}/">Cancel</a></p></body></html>`;
   return new Response(body, {
     status: 200,
-    headers: { ...LOGIN_HEADERS, ...UNFRAMEABLE, 'Content-Type': 'text/html' },
+    // no-referrer would make the browser send Origin: null on the Continue post
+    headers: {
+      ...LOGIN_HEADERS, ...UNFRAMEABLE, 'Content-Type': 'text/html', 'Referrer-Policy': 'same-origin',
+    },
   });
 }
 

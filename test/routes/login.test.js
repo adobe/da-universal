@@ -143,6 +143,13 @@ describe('login', () => {
       assert.deepStrictEqual(res.headers.getSetCookie(), []);
     });
 
+    // with no-referrer a browser sends Origin: null on the Continue post, and beginLogin refuses it
+    it('keeps the Origin header on the Continue post, without a referrer for other sites', async () => {
+      const res = await confirm(`h=${SITE}`);
+
+      assert.strictEqual(res.headers.get('Referrer-Policy'), 'same-origin');
+    });
+
     it('escapes the return path', async () => {
       const body = await (await confirm(`h=${SITE}&path=${encodeURIComponent('/a"><script>x</script>')}`)).text();
       assert.ok(!body.includes('<script>'), body);
