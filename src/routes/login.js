@@ -14,7 +14,7 @@ import {
 } from './cookie.js';
 import {
   STATE_TTL_SECONDS, hashNonce, isLoginSiteHost, pkceChallenge, pkceVerifier,
-  safePath, signState, verifyState,
+  safePath, signState, siteAudience, verifyState,
 } from '../utils/login-state.js';
 import {
   AUTH_COOKIE, LEGACY_AUTH_COOKIE, LEGACY_SITE_COOKIE, SITE_COOKIE,
@@ -212,6 +212,8 @@ export async function beginLogin({ req, env }) {
     state,
     code_challenge: await pkceChallenge(verifier),
     code_challenge_method: 'S256',
+    // IMS binds this to the code, so the token's aud names the site it was minted for
+    resource: siteAudience(host, env.LOGIN_SITE_SUFFIX),
   }).toString();
 
   const cookie = nonceCookie(nonceCookieName(nonceHash), nonce, STATE_TTL_SECONDS);

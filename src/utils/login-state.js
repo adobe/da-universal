@@ -105,3 +105,14 @@ export function isLoginSiteHost(host, suffix) {
   const parts = host.slice(0, -suffix.length).split('--');
   return parts.length === 3 && parts.every((p) => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(p));
 }
+
+/**
+ * The `org/site` audience (RFC 8707 resource) a login on this host asks IMS for, or null when
+ * the host is not a login site host. The ref and suffix are left out, so one token serves every
+ * branch of a site and services can check it without knowing the preview domain.
+ */
+export function siteAudience(host, suffix) {
+  if (!isLoginSiteHost(host, suffix)) return null;
+  const [, site, org] = host.slice(0, -suffix.length).split('--');
+  return `${org}/${site}`;
+}

@@ -209,7 +209,13 @@ describe('login', () => {
       assert.strictEqual(q.get('scope'), 'AdobeID,openid');
       assert.strictEqual(q.get('code_challenge_method'), 'S256');
       assert.ok(q.get('code_challenge'));
+      assert.strictEqual(q.get('resource'), 'org/site');
       assert.strictEqual(res.headers.get('Cache-Control'), 'no-store');
+    });
+
+    it('asks IMS for the same org/site audience on every branch', async () => {
+      const { authorize } = await start('/', { host: 'feat--site--org.preview.da.live' });
+      assert.deepStrictEqual(authorize.searchParams.getAll('resource'), ['org/site']);
     });
 
     it('sets a short-lived __Host- nonce cookie that no preview site can replace', async () => {

@@ -14,7 +14,7 @@
 import assert from 'assert';
 
 const {
-  signState, verifyState, safePath, isLoginSiteHost, pkceVerifier, pkceChallenge,
+  signState, verifyState, safePath, isLoginSiteHost, pkceVerifier, pkceChallenge, siteAudience,
 } = await import('../../src/utils/login-state.js');
 
 const SECRET = 'test-secret';
@@ -108,5 +108,19 @@ describe('isLoginSiteHost', () => {
     assert.strictEqual(isLoginSiteHost('main--site--org.stage-preview.da.live', suffix), false);
     assert.strictEqual(isLoginSiteHost('main--site--org.preview.da.live', stage), false);
     assert.strictEqual(isLoginSiteHost('login.stage-preview.da.live', stage), false);
+  });
+});
+
+describe('siteAudience', () => {
+  const suffix = '.preview.da.live';
+
+  it('is org/site whatever the ref', () => {
+    assert.strictEqual(siteAudience('main--my-site--my-org.preview.da.live', suffix), 'my-org/my-site');
+    assert.strictEqual(siteAudience('feat-1--my-site--my-org.preview.da.live', suffix), 'my-org/my-site');
+  });
+
+  it('is null for hosts that are not login sites', () => {
+    assert.strictEqual(siteAudience('login.preview.da.live', suffix), null);
+    assert.strictEqual(siteAudience('main--site--org.evil.com', suffix), null);
   });
 });
