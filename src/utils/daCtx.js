@@ -9,6 +9,9 @@
  * OF ANY KIND, either express or implied. See the License for the specific language
  * governing permissions and limitations under the License.
  */
+import {
+  AUTH_COOKIE, LEGACY_AUTH_COOKIE, LEGACY_SITE_COOKIE, SITE_COOKIE,
+} from './constants.js';
 
 function getRefSiteOrgPath(hostname, pathname) {
   if (hostname === 'localhost') {
@@ -43,6 +46,7 @@ function getRefSiteOrgPath(hostname, pathname) {
 /**
  * The value of the last cookie with this name. A site can hold both the partitioned cookie
  * gimme_cookie sets and the one /.login sets; the browser sends the newer one last.
+ * `__Host-auth_token` never matches `auth_token`: the name must start the cookie.
  */
 function getLastCookie(req, name) {
   const cookies = req.headers.get('Cookie') || '';
@@ -55,7 +59,8 @@ function getAuthToken(req) {
     return req.headers.get('Authorization');
   }
 
-  const authToken = getLastCookie(req, 'auth_token');
+  // TODO: drop the legacy fallback once the unprefixed cookies have expired
+  const authToken = getLastCookie(req, AUTH_COOKIE) ?? getLastCookie(req, LEGACY_AUTH_COOKIE);
   return authToken ? `Bearer ${authToken}` : undefined;
 }
 
@@ -65,7 +70,8 @@ function getSiteToken(req) {
     return siteTokenHeader;
   }
 
-  const siteToken = getLastCookie(req, 'site_token');
+  // TODO: drop the legacy fallback once the unprefixed cookies have expired
+  const siteToken = getLastCookie(req, SITE_COOKIE) ?? getLastCookie(req, LEGACY_SITE_COOKIE);
   return siteToken ? `token ${siteToken}` : undefined;
 }
 

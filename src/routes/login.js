@@ -14,6 +14,9 @@ import {
   STATE_TTL_SECONDS, hashNonce, isLoginSiteHost, pkceChallenge, pkceVerifier,
   safePath, signState, verifyState,
 } from '../utils/login-state.js';
+import {
+  AUTH_COOKIE, LEGACY_AUTH_COOKIE, LEGACY_SITE_COOKIE, SITE_COOKIE,
+} from '../utils/constants.js';
 
 export const LOGIN_PATH = '/.login';
 export const LOGIN_ACK_PATH = '/.login/ack';
@@ -323,17 +326,18 @@ export async function siteAck({ req, env, daCtx }) {
   if (!accessToken) return failure(400, 'The sign in response carried no token.', { retryPath: '/' });
   const path = safePath(formString(form, 'path'));
 
-  const cookies = [buildCookie('auth_token', accessToken, { sameSite: 'Lax', maxAge: AUTH_MAX_AGE })];
+  const cookies = [buildCookie(AUTH_COOKIE, accessToken, { sameSite: 'Lax', maxAge: AUTH_MAX_AGE })];
 
   const { org, site } = daCtx;
   const siteTokenData = await exchangeSiteToken(env, org, site, accessToken);
   if (siteTokenData) {
     cookies.push(siteTokenCookie(siteTokenData, { sameSite: 'Lax' }));
   } else {
-    cookies.push(
-      buildCookie('site_token', '', { sameSite: 'Lax', maxAge: 0 }),
-      buildCookie('site_token', '', { maxAge: 0 }),
-    );
+    // TODO: clear only SITE_COOKIE once the unprefixed cookies have expired
+    cookies.push(...[SITE_COOKIE, LEGACY_SITE_COOKIE].flatMap((name) => [
+      buildCookie(name, '', { sameSite: 'Lax', maxAge: 0 }),
+      buildCookie(name, '', { maxAge: 0 }),
+    ]));
   }
 
   return redirect(`${url.origin}${path}`, cookies, 303);
@@ -364,7 +368,9 @@ export function logout({ req, env }) {
   }
 
   // both the /.login cookies and the partitioned ones gimme_cookie sets, which this host also sees
-  const cookies = ['auth_token', 'site_token'].flatMap((name) => [
+  // TODO: drop the legacy names once the unprefixed cookies have expired
+  const names = [AUTH_COOKIE, SITE_COOKIE, LEGACY_AUTH_COOKIE, LEGACY_SITE_COOKIE];
+  const cookies = names.flatMap((name) => [
     buildCookie(name, '', { sameSite: 'Lax', maxAge: 0 }),
     buildCookie(name, '', { maxAge: 0 }),
   ]);

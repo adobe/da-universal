@@ -10,7 +10,7 @@
  * governing permissions and limitations under the License.
  */
 import { daResp, get401 } from '../responses/index.js';
-import { isTrustedOrigin } from '../utils/constants.js';
+import { AUTH_COOKIE, SITE_COOKIE, isTrustedOrigin } from '../utils/constants.js';
 
 /**
  * Builds a Set-Cookie value. Defaults match the partitioned cookies `gimme_cookie` sets for
@@ -28,7 +28,7 @@ export function buildCookie(name, value, {
 // siteTokenExpiry is in milliseconds
 export function siteTokenCookie({ siteToken, siteTokenExpiry }, options = {}) {
   const maxAge = Math.floor((siteTokenExpiry - Date.now()) / 1000);
-  return buildCookie('site_token', siteToken, { ...options, maxAge });
+  return buildCookie(SITE_COOKIE, siteToken, { ...options, maxAge });
 }
 
 export async function exchangeSiteToken(env, org, site, accessToken) {
@@ -83,7 +83,7 @@ export async function getCookie({ req, env, daCtx }) {
 
       const respHeaders = new Headers();
       respHeaders.append('Content-Type', 'text/plain');
-      respHeaders.append('Set-Cookie', buildCookie('auth_token', cookieValue, { maxAge: 84600 }));
+      respHeaders.append('Set-Cookie', buildCookie(AUTH_COOKIE, cookieValue, { maxAge: 84600 }));
 
       // Try to exchange for site token
       if (org && site && !daCtx.siteToken) {

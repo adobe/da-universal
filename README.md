@@ -66,16 +66,17 @@ reaches a preview site. Any preview host can run its own JS, and an attacker cou
    `no-referrer` the browser would send `Origin: null` on the post.
 5. The site's `POST /.login/ack` accepts the token only when `Origin` is `https://login.preview.da.live`,
    which no page can forge. Like `/gimme_cookie`, it then exchanges the IMS token for a site token. It sets
-   `auth_token` and `site_token` as `HttpOnly; Secure; SameSite=Lax` (not partitioned) and redirects to the
-   return path with a 303.
-   `auth_token` lasts 84600 seconds, like the one `/gimme_cookie` sets; `site_token` lasts until the
+   `__Host-auth_token` and `__Host-site_token` as `HttpOnly; Secure; SameSite=Lax` (not partitioned) and
+   redirects to the return path with a 303.
+   `__Host-auth_token` lasts 84600 seconds, like the one `/gimme_cookie` sets; `__Host-site_token` lasts until the
    site token expires. A `GET /.login/ack` on the site takes nothing and redirects to `/`.
 
 Preview sites don't use service workers. On a preview host, a request with `Service-Worker: script` gets a
 script that unregisters itself, and JavaScript proxied from aem.page carries `Vary: Service-Worker`.
 
-`GET /.logout?path=/page` on the site expires `auth_token` and `site_token`, both the `/.login` cookies
-and the partitioned ones `/gimme_cookie` sets, and redirects to the return path. It only signs out when the
+`GET /.logout?path=/page` on the site expires `__Host-auth_token` and `__Host-site_token`, both the `/.login`
+cookies and the partitioned ones `/gimme_cookie` sets, as well as the legacy unprefixed `auth_token` and
+`site_token`, and redirects to the return path. It only signs out when the
 request comes from the site itself or is typed (`Sec-Fetch-Site` `same-origin` or `none`). A link from any
 other site, including other preview sites, shows a page with a sign-out link instead. `/.logout` is never
 used as the return path after `/.login`.
@@ -84,12 +85,16 @@ On preview sites, a page that answers 401 links to `/.login` and returns to that
 hosts and 403 pages get no link.
 
 A site can hold both the partitioned `/gimme_cookie` cookie and the `/.login` one. The worker reads the
-last `auth_token` and `site_token` the browser sends, which is the newest.
+last `__Host-auth_token` and `__Host-site_token` the browser sends, which is the newest.
+
+The `__Host-` prefix binds these cookies to the exact host that sets them. Until the unprefixed
+`auth_token` and `site_token` cookies set before this change have expired, the worker falls back to them
+when no `__Host-` cookie is sent; a `__Host-` cookie always wins.
 
 Every preview site is the same site to the browser, so `SameSite=Lax` doesn't stop another preview site
 from posting with this site's cookies. A content `POST` is therefore accepted only when `Origin` is the
 site's own origin (same `ref--site--org`) or a trusted editor origin. Without an `Origin`, it is refused
-when it would authenticate with the `auth_token` cookie and accepted with an `Authorization` header.
+when it would authenticate with the auth cookie and accepted with an `Authorization` header.
 Requests proxied to aem.page carry no cookies, only the site token as `Authorization`.
 
 Configuration: `IMS_HOST`, `IMS_CLIENT_ID`, `IMS_SCOPE`, `LOGIN_HOST` and `LOGIN_SITE_SUFFIX` vars, plus the

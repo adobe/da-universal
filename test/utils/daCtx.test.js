@@ -317,6 +317,21 @@ describe('DA context', () => {
     it('should not read auth_token from a site_token value', () => {
       assert.strictEqual(withCookie('site_token=auth_token=x').authToken, undefined);
     });
+
+    it('should prefer __Host-auth_token over an unprefixed auth_token in either order', () => {
+      assert.strictEqual(withCookie('__Host-auth_token=mine; auth_token=legacy').authToken, 'Bearer mine');
+      assert.strictEqual(withCookie('auth_token=legacy; __Host-auth_token=mine').authToken, 'Bearer mine');
+    });
+
+    it('should prefer __Host-site_token over an unprefixed site_token in either order', () => {
+      assert.strictEqual(withCookie('__Host-site_token=mine; site_token=legacy').siteToken, 'token mine');
+      assert.strictEqual(withCookie('site_token=legacy; __Host-site_token=mine').siteToken, 'token mine');
+    });
+
+    it('should not read __Host-auth_token as the legacy auth_token', () => {
+      assert.strictEqual(withCookie('__Host-auth_token=mine').authToken, 'Bearer mine');
+      assert.strictEqual(withCookie('x__Host-auth_token=other').authToken, undefined);
+    });
   });
 
   describe('ue-service query parameter', () => {

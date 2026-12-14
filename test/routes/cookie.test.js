@@ -89,7 +89,7 @@ describe('getCookie', () => {
       assert.strictEqual(res.status, 200);
       const set = cookies(res);
       assert.strictEqual(set.length, 1);
-      assert.ok(set[0].startsWith('auth_token=thetoken;'));
+      assert.ok(set[0].startsWith('__Host-auth_token=thetoken;'));
     });
 
     it('sets an unchanged partitioned auth cookie for embedding editors', async () => {
@@ -97,7 +97,7 @@ describe('getCookie', () => {
 
       const res = await getCookie({ req: req(), env, daCtx: daCtx() });
 
-      assert.strictEqual(cookies(res)[0], 'auth_token=thetoken; Secure; Path=/; HttpOnly; SameSite=None; Partitioned; Max-Age=84600');
+      assert.strictEqual(cookies(res)[0], '__Host-auth_token=thetoken; Secure; Path=/; HttpOnly; SameSite=None; Partitioned; Max-Age=84600');
     });
 
     it('adds the site token for a site behind helix authentication', async () => {
@@ -107,7 +107,7 @@ describe('getCookie', () => {
 
       const set = cookies(res);
       assert.strictEqual(set.length, 2);
-      assert.ok(set[1].startsWith('site_token=sitetok;'));
+      assert.ok(set[1].startsWith('__Host-site_token=sitetok;'));
       assert.match(set[1], /Max-Age=\d+/);
     });
 

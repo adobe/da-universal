@@ -489,6 +489,10 @@ describe('login', () => {
       assert.strictEqual(res.headers.get('Location'), `https://${SITE}/docs/page`);
       assert.strictEqual(res.headers.get('Cache-Control'), 'no-store');
       assert.deepStrictEqual(res.headers.getSetCookie(), [
+        '__Host-auth_token=; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
+        '__Host-auth_token=; Secure; Path=/; HttpOnly; SameSite=None; Partitioned; Max-Age=0',
+        '__Host-site_token=; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
+        '__Host-site_token=; Secure; Path=/; HttpOnly; SameSite=None; Partitioned; Max-Age=0',
         'auth_token=; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
         'auth_token=; Secure; Path=/; HttpOnly; SameSite=None; Partitioned; Max-Age=0',
         'site_token=; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
@@ -506,7 +510,7 @@ describe('login', () => {
         // eslint-disable-next-line no-await-in-loop
         const res = await signOut('/docs/page', site ? { 'Sec-Fetch-Site': site } : {});
         assert.strictEqual(res.status, 302, site);
-        assert.strictEqual(res.headers.getSetCookie().length, 4, site);
+        assert.strictEqual(res.headers.getSetCookie().length, 8, site);
       }
     });
 
@@ -575,7 +579,7 @@ describe('login', () => {
       });
       assert.strictEqual(done.status, 303);
       assert.strictEqual(done.headers.get('Location'), `https://${STAGE_SITE}/p`);
-      assert.ok(done.headers.getSetCookie()[0].startsWith('auth_token=a.b.c;'));
+      assert.ok(done.headers.getSetCookie()[0].startsWith('__Host-auth_token=a.b.c;'));
     });
 
     it('refuses a prod state on the stage relay', async () => {
@@ -617,8 +621,8 @@ describe('login', () => {
       assert.deepStrictEqual(JSON.parse(calls[0].init.body), { org: 'org', site: 'site', accessToken: 'a.b.c' });
 
       const [auth, site, ...rest] = res.headers.getSetCookie();
-      assert.strictEqual(auth, 'auth_token=a.b.c; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=84600');
-      assert.match(site, /^site_token=st; Secure; Path=\/; HttpOnly; SameSite=Lax; Max-Age=\d+$/);
+      assert.strictEqual(auth, '__Host-auth_token=a.b.c; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=84600');
+      assert.match(site, /^__Host-site_token=st; Secure; Path=\/; HttpOnly; SameSite=Lax; Max-Age=\d+$/);
       assert.doesNotMatch(site, /Max-Age=0(?:;|$)/);
       assert.deepStrictEqual(rest, []);
     });
@@ -629,7 +633,7 @@ describe('login', () => {
         // eslint-disable-next-line no-await-in-loop
         const res = await ack({ origin });
         assert.strictEqual(res.status, 403, `Origin ${origin}`);
-        assert.ok(!res.headers.getSetCookie().some((c) => c.startsWith('auth_token=')));
+        assert.ok(!res.headers.getSetCookie().some((c) => c.includes('auth_token=')));
         assert.strictEqual(calls.length, 0);
       }
     });
@@ -659,7 +663,7 @@ describe('login', () => {
 
       const res = await ack({ token: 'a.b.c; Domain=evil' });
 
-      assert.ok(res.headers.getSetCookie()[0].startsWith('auth_token=a.b.cDomain=evil; Secure;'));
+      assert.ok(res.headers.getSetCookie()[0].startsWith('__Host-auth_token=a.b.cDomain=evil; Secure;'));
     });
 
     it('never returns outside the site or to the login routes', async () => {
@@ -684,7 +688,9 @@ describe('login', () => {
         assert.strictEqual(res.status, 303);
         assert.strictEqual(res.headers.get('Location'), `https://${SITE}/docs/page?x=1`);
         assert.deepStrictEqual(res.headers.getSetCookie(), [
-          'auth_token=a.b.c; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=84600',
+          '__Host-auth_token=a.b.c; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=84600',
+          '__Host-site_token=; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
+          '__Host-site_token=; Secure; Path=/; HttpOnly; SameSite=None; Partitioned; Max-Age=0',
           'site_token=; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
           'site_token=; Secure; Path=/; HttpOnly; SameSite=None; Partitioned; Max-Age=0',
         ]);
