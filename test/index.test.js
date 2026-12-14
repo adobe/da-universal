@@ -222,4 +222,38 @@ describe('worker fetch handler', () => {
       assert.strictEqual(res.headers.get('Access-Control-Allow-Origin'), '*');
     });
   });
+
+  describe('service workers', () => {
+    let worker;
+    const env = { LOGIN_SITE_SUFFIX: '.preview.da.live' };
+    const fetchAsWorker = (url, e = env, headers = { 'Service-Worker': 'script' }) => worker
+      .fetch(new Request(url, { headers }), e);
+
+    beforeEach(async () => {
+      worker = (await esmock('../src/index.js', HANDLER_MOCKS)).default;
+    });
+
+    it('refuses a service worker script on a preview site', async () => {
+      const res = await fetchAsWorker('https://main--site--org.preview.da.live/sw.js');
+
+      assert.strictEqual(res.status, 403);
+      assert.strictEqual(res.headers.get('Cache-Control'), 'no-store');
+      assert.strictEqual(await res.text(), '');
+    });
+
+    it('serves the same script when it is not fetched as a service worker', async () => {
+      const res = await fetchAsWorker('https://main--site--org.preview.da.live/sw.js', env, {});
+
+      assert.strictEqual(res.status, 200);
+      assert.strictEqual(await res.text(), 'get-handled');
+    });
+
+    it('does not touch editor hosts or dev', async () => {
+      const editor = await fetchAsWorker('https://main--site--org.ue.da.live/sw.js');
+      const dev = await fetchAsWorker('https://main--site--org.preview.da.live/sw.js', {});
+
+      assert.strictEqual(editor.status, 200);
+      assert.strictEqual(dev.status, 200);
+    });
+  });
 });

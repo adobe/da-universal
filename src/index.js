@@ -11,6 +11,7 @@
  */
 import { getDaCtx } from './utils/daCtx.js';
 import { isTrustedOrigin } from './utils/constants.js';
+import { isLoginSiteHost } from './utils/login-state.js';
 
 import getHandler from './handlers/get.js';
 import { get404, getRobots } from './responses/index.js';
@@ -41,6 +42,13 @@ function withCorsHeaders(response, req) {
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+
+    // A service worker on a preview site could catch the login host's POST to /.login/ack and
+    // hand the token to the site's own JS, so no site may install one.
+    if (req.headers.get('Service-Worker') === 'script'
+      && isLoginSiteHost(url.hostname, env.LOGIN_SITE_SUFFIX)) {
+      return new Response(null, { status: 403, headers: { 'Cache-Control': 'no-store' } });
+    }
 
     if (url.pathname === '/favicon.ico') return get404();
     if (url.pathname === '/robots.txt') return getRobots();
