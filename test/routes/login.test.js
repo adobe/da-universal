@@ -238,59 +238,204 @@ describe('login', () => {
   });
 
   describe('relayAck', () => {
-    it('hands the unexchanged code and state to the site that started the login', async () => {
+    const imsTokens = () => json({ access_token: 'a.b.c', expires_in: 3599, token_type: 'bearer' });
+
+    async function relay({
+      state, code = 'thecode', error, cookies, e = env,
+    }) {
+      const url = new URL(`https://${e.LOGIN_HOST}/.login/ack`);
+      if (code) url.searchParams.set('code', code);
+      if (error) url.searchParams.set('error', error);
+      if (state !== undefined) url.searchParams.set('state', state);
+      const req = new Request(url, { headers: cookies ? { Cookie: cookies } : {} });
+      return relayAck({ req, env: e });
+    }
+
+    const handoffForm = (html) => ({
+      action: html.match(/<form method="POST" action="([^"]*)"/)?.[1],
+      fields: Object.fromEntries([...html.matchAll(/name="([^"]+)" value="([^"]*)"/g)].map((m) => [m[1], m[2]])),
+    });
+
+    const quietly = async (fn) => {
+      const { warn, error } = console;
+      console.warn = () => {};
+      console.error = () => {};
+      try {
+        return await fn();
+      } finally {
+        console.warn = warn;
+        console.error = error;
+      }
+    };
+
+    it('redeems the code on the login host with the verifier from its nonce cookie', async () => {
+      stubFetch([['https://ims.example/ims/token/v3', imsTokens]]);
+      const { nonce, state, authorize } = await start();
+
+      await relay({ state, cookies: `other=1; ${await nonceCookieOf(nonce)}` });
+
+      assert.strictEqual(calls.length, 1);
+      const body = new URLSearchParams(calls[0].init.body.toString());
+      assert.strictEqual(body.get('grant_type'), 'authorization_code');
+      assert.strictEqual(body.get('code'), 'thecode');
+      assert.strictEqual(body.get('client_id'), 'darkalley');
+      assert.strictEqual(body.get('redirect_uri'), `https://${LOGIN}/.login/ack`);
+      assert.strictEqual(body.get('client_secret'), null);
+      assert.strictEqual(
+        await pkceChallenge(body.get('code_verifier')),
+        authorize.searchParams.get('code_challenge'),
+      );
+    });
+
+    it('sends the client secret when one is configured', async () => {
+      stubFetch([['https://ims.example/', imsTokens]]);
+      const { nonce, state } = await start();
+
+      await relay({ state, cookies: await nonceCookieOf(nonce), e: { ...env, IMS_CLIENT_SECRET: 'shh' } });
+
+      assert.strictEqual(new URLSearchParams(calls[0].init.body.toString()).get('client_secret'), 'shh');
+    });
+
+    it('answers with a page that posts the token to the site and carries it in no URL', async () => {
+      stubFetch([['https://ims.example/', imsTokens]]);
+      const { nonce, state } = await start();
+
+      const res = await relay({ state, cookies: await nonceCookieOf(nonce) });
+
+      assert.strictEqual(res.status, 200);
+      assert.strictEqual(res.headers.get('Location'), null);
+      const html = await res.text();
+      const { action, fields } = handoffForm(html);
+      assert.strictEqual(action, `https://${SITE}/.login/ack`);
+      assert.deepStrictEqual(fields, { token: 'a.b.c', path: '/docs/page?x=1' });
+      assert.ok(html.includes('document.forms[0].submit()'));
+      assert.ok(html.includes('<noscript>'));
+    });
+
+    it('keeps the Origin header on the post and cannot be framed', async () => {
+      stubFetch([['https://ims.example/', imsTokens]]);
+      const { nonce, state } = await start();
+
+      const res = await relay({ state, cookies: await nonceCookieOf(nonce) });
+
+      assert.strictEqual(res.headers.get('Referrer-Policy'), 'strict-origin');
+      assert.strictEqual(res.headers.get('Cache-Control'), 'no-store');
+      assert.strictEqual(res.headers.get('X-Frame-Options'), 'DENY');
+      const csp = res.headers.get('Content-Security-Policy');
+      assert.ok(csp.includes("default-src 'none'"), csp);
+      assert.ok(csp.includes(`form-action https://${SITE}`), csp);
+      assert.ok(csp.includes("frame-ancestors 'none'"), csp);
+      const scriptNonce = csp.match(/script-src 'nonce-([^']+)'/)[1];
+      assert.ok((await res.text()).includes(`<script nonce="${scriptNonce}">`));
+    });
+
+    it('expires the nonce cookie, so the login cannot be finished twice', async () => {
+      stubFetch([['https://ims.example/', imsTokens]]);
+      const { nonce, state } = await start();
+
+      const res = await relay({ state, cookies: await nonceCookieOf(nonce) });
+
+      const [cleared, ...rest] = res.headers.getSetCookie();
+      assert.deepStrictEqual(rest, []);
+      assert.ok(cleared.startsWith(`${(await nonceCookieOf(nonce)).split('=')[0]}=; `));
+      assert.match(cleared, /Path=\/;.*Max-Age=0$/);
+    });
+
+    // an attacker who starts a login keeps its state and pops it in the victim's browser
+    it('refuses a login started in another browser and never calls IMS', async () => {
       stubFetch([]);
-      const { state } = await start();
+      const { state, nonce } = await start();
+      const { nonce: other } = await start();
+      const otherName = (await nonceCookieOf(other)).split('=')[0];
 
-      const res = await relayAck({
-        req: new Request(`https://login.preview.da.live/.login/ack?code=thecode&state=${encodeURIComponent(state)}`),
-        env,
-      });
-
-      assert.strictEqual(res.status, 302);
-      const to = new URL(res.headers.get('Location'));
-      assert.strictEqual(to.origin + to.pathname, `https://${SITE}/.login/ack`);
-      assert.strictEqual(to.searchParams.get('code'), 'thecode');
-      assert.strictEqual(to.searchParams.get('state'), state);
+      for (const cookies of [undefined, await nonceCookieOf(other), `${otherName}=${nonce}`]) {
+        // eslint-disable-next-line no-await-in-loop
+        const res = await relay({ state, cookies });
+        assert.strictEqual(res.status, 403, cookies);
+        // eslint-disable-next-line no-await-in-loop
+        assert.ok(!(await res.text()).includes('thecode'), cookies);
+      }
       assert.strictEqual(calls.length, 0);
     });
 
-    it('passes an IMS error through to the site', async () => {
-      const { state } = await start();
+    it('lets two tabs sign in at the same time', async () => {
+      stubFetch([['https://ims.example/', imsTokens]]);
+      const first = await start('/first');
+      const second = await start('/second');
+      const cookies = `${await nonceCookieOf(first.nonce)}; ${await nonceCookieOf(second.nonce)}`;
 
-      const res = await relayAck({
-        req: new Request(`https://login.preview.da.live/.login/ack?error=access_denied&state=${encodeURIComponent(state)}`),
-        env,
-      });
+      const secondDone = handoffForm(await (await relay({ state: second.state, cookies })).text());
+      const firstDone = handoffForm(await (await relay({ state: first.state, cookies })).text());
 
-      assert.strictEqual(new URL(res.headers.get('Location')).searchParams.get('error'), 'access_denied');
+      assert.strictEqual(secondDone.fields.path, '/second');
+      assert.strictEqual(firstDone.fields.path, '/first');
     });
 
-    it('refuses a forged state', async () => {
+    it('refuses a forged or missing state', async () => {
       const state = await signState('not-the-secret', {
         h: SITE, p: '/', n: 'x', e: Date.now() + 60_000,
       });
 
-      const res = await relayAck({
-        req: new Request(`https://login.preview.da.live/.login/ack?code=c&state=${encodeURIComponent(state)}`),
-        env,
-      });
-
-      assert.strictEqual(res.status, 400);
-      assert.strictEqual(res.headers.get('Location'), null);
+      assert.strictEqual((await relay({ state })).status, 400);
+      assert.strictEqual((await relay({})).status, 400);
     });
 
-    it('refuses to redirect to a host that is not a site, even with a valid signature', async () => {
+    it('refuses a host that is not a site, even with a valid signature', async () => {
       const state = await signState(env.LOGIN_STATE_SIGN_SECRET, {
         h: 'evil.example', p: '/', n: 'x', e: Date.now() + 60_000,
       });
 
-      const res = await relayAck({
-        req: new Request(`https://login.preview.da.live/.login/ack?code=c&state=${encodeURIComponent(state)}`),
-        env,
-      });
+      const res = await relay({ state });
 
       assert.strictEqual(res.status, 400);
+      assert.ok(!(await res.text()).includes('evil.example'));
+    });
+
+    it('reports an IMS error with a link to retry on the site', async () => {
+      stubFetch([]);
+      const { state, nonce } = await start();
+
+      const res = await relay({
+        state, code: null, error: 'access_denied', cookies: await nonceCookieOf(nonce),
+      });
+
+      assert.strictEqual(res.status, 403);
+      assert.ok((await res.text()).includes(`href="https://${SITE}/.login?path=%2Fdocs%2Fpage%3Fx%3D1"`));
+      assert.match(nonceSetCookie(res), /Max-Age=0$/);
+      assert.strictEqual(calls.length, 0);
+    });
+
+    it('answers 400 when the response carries no code', async () => {
+      stubFetch([]);
+      const { state, nonce } = await start();
+
+      const res = await relay({ state, code: null, cookies: await nonceCookieOf(nonce) });
+
+      assert.strictEqual(res.status, 400);
+      assert.strictEqual(calls.length, 0);
+    });
+
+    it('answers 502 and hands nothing to the site when IMS refuses the code', async () => {
+      stubFetch([['https://ims.example/', () => json({ error: 'invalid_grant' }, 400)]]);
+      const { state, nonce } = await start();
+      const cookies = await nonceCookieOf(nonce);
+
+      const res = await quietly(() => relay({ state, cookies }));
+
+      assert.strictEqual(res.status, 502);
+      assert.strictEqual(handoffForm(await res.text()).action, undefined);
+      assert.match(nonceSetCookie(res), /Max-Age=0$/);
+    });
+
+    it('escapes the token and path in the page', async () => {
+      stubFetch([['https://ims.example/', () => json({ access_token: 'a"><script>x' })]]);
+      const { state, nonce } = await start('/a"><b>');
+
+      const html = await (await relay({ state, cookies: await nonceCookieOf(nonce) })).text();
+
+      assert.ok(!html.includes('"><b>'), html);
+      assert.ok(!html.includes('"><script>'), html);
+      assert.strictEqual(handoffForm(html).fields.token, 'ascriptx');
     });
   });
 
@@ -368,25 +513,20 @@ describe('login', () => {
     it('runs the whole login on stage hosts against stage IMS', async () => {
       stubFetch([
         ['https://ims-na1-stg1.adobelogin.com/ims/token/v3', () => json({ access_token: 'a.b.c', expires_in: 3599 })],
-        ['https://api.aem.live/', () => json({})],
       ]);
 
-      const { res: started, authorize, state } = await start('/p', { host: STAGE_SITE, e: stageEnv });
+      const { authorize, state, nonce } = await start('/p', { host: STAGE_SITE, e: stageEnv });
       assert.strictEqual(authorize.origin, 'https://ims-na1-stg1.adobelogin.com');
       assert.strictEqual(authorize.searchParams.get('redirect_uri'), 'https://login.stage-preview.da.live/.login/ack');
 
       const relayed = await relayAck({
-        req: new Request(`https://login.stage-preview.da.live/.login/ack?code=c&state=${encodeURIComponent(state)}`),
+        req: new Request(
+          `https://login.stage-preview.da.live/.login/ack?code=c&state=${encodeURIComponent(state)}`,
+          { headers: { Cookie: await nonceCookieOf(nonce) } },
+        ),
         env: stageEnv,
       });
-      const back = new URL(relayed.headers.get('Location'));
-      assert.strictEqual(back.hostname, STAGE_SITE);
-
-      const Cookie = await nonceCookieOf(nonceFrom(started));
-      const req = new Request(back, { headers: { Cookie } });
-      const done = await siteAck({ req, env: stageEnv, daCtx: getDaCtx(req) });
-      assert.strictEqual(done.headers.get('Location'), `https://${STAGE_SITE}/p`);
-      assert.ok(done.headers.getSetCookie()[0].startsWith('auth_token=a.b.c;'));
+      assert.ok((await relayed.text()).includes(`action="https://${STAGE_SITE}/.login/ack"`));
     });
 
     it('refuses a prod state on the stage relay', async () => {

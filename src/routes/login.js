@@ -197,26 +197,6 @@ export async function beginLogin({ req, env }) {
   return redirect(authorize.toString(), [cookie], 303);
 }
 
-/**
- * GET login-host/.login/ack?code&state — the single redirect URI registered with IMS. Hands the
- * code, unexchanged, to the site that started the login, which alone holds the nonce.
- */
-export async function relayAck({ req, env }) {
-  const { searchParams } = new URL(req.url);
-  const state = searchParams.get('state');
-  const payload = await verifyState(env.LOGIN_STATE_SIGN_SECRET, state);
-  if (!payload || !isLoginSiteHost(payload.h, env.LOGIN_SITE_SUFFIX)) {
-    return failure(400, 'The sign in request was not valid or has expired.');
-  }
-
-  const target = new URL(`https://${payload.h}${LOGIN_ACK_PATH}`);
-  ['code', 'error', 'state'].forEach((name) => {
-    const value = searchParams.get(name);
-    if (value !== null) target.searchParams.set(name, value);
-  });
-  return redirect(target.toString());
-}
-
 async function exchangeCode(env, code, verifier) {
   const body = new URLSearchParams({
     grant_type: 'authorization_code',
@@ -243,6 +223,69 @@ async function exchangeCode(env, code, verifier) {
     console.error(`the IMS code exchange failed: ${e.name}: ${e.message}`);
     return null;
   }
+}
+
+const sanitizeToken = (token) => String(token).replace(/[^a-zA-Z0-9\-_.=]/g, '');
+
+/**
+ * The page that hands the token to the site: a form that posts itself to the site's
+ * /.login/ack. The token is never in a URL, so it cannot leak through a site's own scripts,
+ * history or logs. strict-origin keeps the Origin header on the post, which the site checks;
+ * with no-referrer the browser would send `Origin: null`.
+ */
+function handoffPage(host, path, token, cookies) {
+  const nonce = crypto.randomUUID();
+  const body = '<html><head><title>Signing in</title></head><body>'
+    + `<form method="POST" action="${escapeHtml(`https://${host}${LOGIN_ACK_PATH}`)}">`
+    + `<input type="hidden" name="token" value="${escapeHtml(token)}">`
+    + `<input type="hidden" name="path" value="${escapeHtml(path)}">`
+    + `<noscript><p>Signing in to ${escapeHtml(host)}.</p><button type="submit">Continue</button></noscript>`
+    + `</form><script nonce="${nonce}">document.forms[0].submit();</script></body></html>`;
+  const headers = new Headers({
+    'Cache-Control': 'no-store',
+    'Referrer-Policy': 'strict-origin',
+    'X-Frame-Options': 'DENY',
+    'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; form-action https://${host}; frame-ancestors 'none'`,
+    'Content-Type': 'text/html',
+  });
+  cookies.forEach((c) => headers.append('Set-Cookie', c));
+  return new Response(body, { status: 200, headers });
+}
+
+/**
+ * GET login-host/.login/ack?code&state — the single redirect URI registered with IMS. Checks
+ * the login was started in this browser, redeems the code here, so it never reaches a site,
+ * and hands the token to the site that started the login.
+ */
+export async function relayAck({ req, env }) {
+  const { searchParams } = new URL(req.url);
+  const payload = await verifyState(env.LOGIN_STATE_SIGN_SECRET, searchParams.get('state'));
+  if (!payload || !isLoginSiteHost(payload.h, env.LOGIN_SITE_SUFFIX)) {
+    return failure(400, 'The sign in request was not valid or has expired.');
+  }
+  const retry = { retryHost: payload.h, retryPath: safePath(payload.p) };
+
+  // a login started by anyone else, even one who holds its state, has no nonce in this browser
+  const nonceName = nonceCookieName(payload.n);
+  const nonce = readCookie(req, nonceName);
+  if (!nonce || await hashNonce(nonce) !== payload.n) {
+    return failure(403, 'This sign in was not started in this browser.', { ...retry, nonceName });
+  }
+
+  if (searchParams.get('error')) {
+    return failure(403, 'Adobe sign in did not complete.', { ...retry, nonceName });
+  }
+  const code = searchParams.get('code');
+  if (!code) return failure(400, 'The sign in response carried no code.', { ...retry, nonceName });
+
+  const verifier = await pkceVerifier(env.LOGIN_STATE_SIGN_SECRET, nonce);
+  const tokens = await exchangeCode(env, code, verifier);
+  const token = tokens && sanitizeToken(tokens.access_token);
+  if (!token) {
+    return failure(502, 'The sign in could not be completed with Adobe.', { ...retry, nonceName });
+  }
+
+  return handoffPage(payload.h, retry.retryPath, token, [nonceCookie(nonceName, '', 0)]);
 }
 
 /**
