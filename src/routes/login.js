@@ -289,39 +289,23 @@ export async function relayAck({ req, env }) {
 }
 
 /**
- * GET site/.login/ack?code&state — verifies the login was started by this browser on this site,
- * redeems the code and sets the first-party auth cookies.
+ * POST site/.login/ack — the token the login host posts to the site. Only a post the login
+ * host's page sent is taken, which a browser marks with that Origin and no page can forge.
+ * Sets the first-party auth cookies and returns to the site.
  */
 export async function siteAck({ req, env, daCtx }) {
   const url = new URL(req.url);
-  const { searchParams } = url;
-  const payload = await verifyState(env.LOGIN_STATE_SIGN_SECRET, searchParams.get('state'));
-  if (!payload || payload.h !== url.hostname) {
-    return failure(400, 'The sign in request was not valid or has expired.', { retryPath: '/' });
-  }
-  const path = safePath(payload.p);
-
-  const nonceName = nonceCookieName(payload.n);
-  const nonce = readCookie(req, nonceName);
-  if (!nonce || await hashNonce(nonce) !== payload.n) {
-    return failure(403, 'This sign in was not started in this browser.', { retryPath: path, nonceName });
+  if (!isLoginSiteHost(url.hostname, env.LOGIN_SITE_SUFFIX)
+    || req.headers.get('Origin') !== `https://${env.LOGIN_HOST}`) {
+    return failure(403, 'This sign in did not come from Adobe sign in.', { retryPath: '/' });
   }
 
-  if (searchParams.get('error')) {
-    return failure(403, 'Adobe sign in did not complete.', { retryPath: path, nonceName });
-  }
-  const code = searchParams.get('code');
-  if (!code) return failure(400, 'The sign in response carried no code.', { retryPath: path, nonceName });
+  const form = await formOf(req);
+  const accessToken = sanitizeToken(formString(form, 'token') ?? '');
+  if (!accessToken) return failure(400, 'The sign in response carried no token.', { retryPath: '/' });
+  const path = safePath(formString(form, 'path'));
 
-  const verifier = await pkceVerifier(env.LOGIN_STATE_SIGN_SECRET, nonce);
-  const tokens = await exchangeCode(env, code, verifier);
-  if (!tokens) return failure(502, 'The sign in could not be completed with Adobe.', { retryPath: path, nonceName });
-
-  const accessToken = String(tokens.access_token).replace(/[^a-zA-Z0-9\-_.=]/g, '');
-  const cookies = [
-    buildCookie('auth_token', accessToken, { sameSite: 'Lax', maxAge: AUTH_MAX_AGE }),
-    nonceCookie(nonceName, '', 0),
-  ];
+  const cookies = [buildCookie('auth_token', accessToken, { sameSite: 'Lax', maxAge: AUTH_MAX_AGE })];
 
   const { org, site } = daCtx;
   const siteTokenData = await exchangeSiteToken(env, org, site, accessToken);
@@ -334,7 +318,14 @@ export async function siteAck({ req, env, daCtx }) {
     );
   }
 
-  return redirect(`${url.origin}${path}`, cookies);
+  return redirect(`${url.origin}${path}`, cookies, 303);
+}
+
+/**
+ * GET site/.login/ack — never takes a code or token; anything arriving this way goes home.
+ */
+export function siteAckGet({ req }) {
+  return redirect(`${new URL(req.url).origin}/`, [], 303);
 }
 
 /**

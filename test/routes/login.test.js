@@ -68,16 +68,20 @@ async function start(path = '/docs/page?x=1', { host = SITE, e = env } = {}) {
   };
 }
 
+// the POST the login host's handoff page makes to the site; null leaves a field or Origin out
 async function ack({
-  state, code = 'thecode', nonce, host = SITE, error, cookies,
-}) {
-  const url = new URL(`https://${host}/.login/ack`);
-  if (code) url.searchParams.set('code', code);
-  if (error) url.searchParams.set('error', error);
-  url.searchParams.set('state', state);
-  const cookie = cookies ?? (nonce ? `other=1; ${await nonceCookieOf(nonce)}` : undefined);
-  const req = new Request(url, { headers: cookie ? { Cookie: cookie } : {} });
-  return siteAck({ req, env, daCtx: getDaCtx(req) });
+  token = 'a.b.c', path = '/docs/page?x=1', origin = `https://${LOGIN}`, host = SITE, cookies, e = env,
+} = {}) {
+  const headers = {};
+  if (origin !== null) headers.Origin = origin;
+  if (cookies) headers.Cookie = cookies;
+  const fields = {};
+  if (token !== null) fields.token = token;
+  if (path !== null) fields.path = path;
+  const req = new Request(`https://${host}/.login/ack`, {
+    method: 'POST', body: new URLSearchParams(fields), headers,
+  });
+  return siteAck({ req, env: e, daCtx: getDaCtx(req) });
 }
 
 describe('login', () => {
@@ -106,7 +110,7 @@ describe('login', () => {
     });
 
     it('drops a return path that leaves the site or goes to /.logout', async () => {
-      for (const path of ['//evil.example', '/.logout', undefined]) {
+      for (const path of ['//evil.example', '/.logout', null]) {
         // eslint-disable-next-line no-await-in-loop
         const to = new URL((await begin(path)).headers.get('Location'));
         assert.strictEqual(to.searchParams.get('path'), '/', path);
@@ -513,6 +517,7 @@ describe('login', () => {
     it('runs the whole login on stage hosts against stage IMS', async () => {
       stubFetch([
         ['https://ims-na1-stg1.adobelogin.com/ims/token/v3', () => json({ access_token: 'a.b.c', expires_in: 3599 })],
+        ['https://api.aem.live/', () => json({})],
       ]);
 
       const { authorize, state, nonce } = await start('/p', { host: STAGE_SITE, e: stageEnv });
@@ -526,7 +531,18 @@ describe('login', () => {
         ),
         env: stageEnv,
       });
-      assert.ok((await relayed.text()).includes(`action="https://${STAGE_SITE}/.login/ack"`));
+      const html = await relayed.text();
+      const action = html.match(/<form method="POST" action="([^"]*)"/)[1];
+      assert.strictEqual(action, `https://${STAGE_SITE}/.login/ack`);
+      const fields = Object.fromEntries([...html.matchAll(/name="([^"]+)" value="([^"]*)"/g)]
+        .map((m) => [m[1], m[2]]));
+
+      const done = await ack({
+        ...fields, host: STAGE_SITE, origin: `https://${stageEnv.LOGIN_HOST}`, e: stageEnv,
+      });
+      assert.strictEqual(done.status, 303);
+      assert.strictEqual(done.headers.get('Location'), `https://${STAGE_SITE}/p`);
+      assert.ok(done.headers.getSetCookie()[0].startsWith('auth_token=a.b.c;'));
     });
 
     it('refuses a prod state on the stage relay', async () => {
@@ -542,156 +558,84 @@ describe('login', () => {
   });
 
   describe('siteAck', () => {
-    const imsTokens = () => json({ access_token: 'a.b.c', expires_in: 3599, token_type: 'bearer' });
+    const quietly = async (fn) => {
+      const { warn, error } = console;
+      console.warn = () => {};
+      console.error = () => {};
+      try {
+        return await fn();
+      } finally {
+        console.warn = warn;
+        console.error = error;
+      }
+    };
 
-    it('redeems the code with the PKCE verifier and sets first-party cookies', async () => {
+    it('sets first-party cookies from a token posted by the login host', async () => {
       stubFetch([
-        ['https://ims.example/ims/token/v3', imsTokens],
         ['https://api.aem.live/auth/adobe/exchange', () => json({ siteToken: 'st', siteTokenExpiry: Date.now() + 3600_000 })],
       ]);
-      const { nonce, state, authorize } = await start();
 
-      const res = await ack({
-        state,
-        cookies: `auth_token=old.auth; site_token=old.site; ${await nonceCookieOf(nonce)}`,
-      });
+      const res = await ack({ cookies: 'auth_token=old.auth; site_token=old.site' });
 
-      assert.strictEqual(res.status, 302);
+      assert.strictEqual(res.status, 303);
       assert.strictEqual(res.headers.get('Location'), `https://${SITE}/docs/page?x=1`);
+      assert.strictEqual(res.headers.get('Cache-Control'), 'no-store');
+      assert.strictEqual(calls.length, 1);
+      assert.deepStrictEqual(JSON.parse(calls[0].init.body), { org: 'org', site: 'site', accessToken: 'a.b.c' });
 
-      const body = new URLSearchParams(calls[0].init.body.toString());
-      assert.strictEqual(body.get('grant_type'), 'authorization_code');
-      assert.strictEqual(body.get('code'), 'thecode');
-      assert.strictEqual(body.get('client_id'), 'darkalley');
-      assert.strictEqual(body.get('client_secret'), null);
-      assert.strictEqual(
-        await pkceChallenge(body.get('code_verifier')),
-        authorize.searchParams.get('code_challenge'),
-      );
-
-      assert.deepStrictEqual(JSON.parse(calls[1].init.body), { org: 'org', site: 'site', accessToken: 'a.b.c' });
-
-      const [auth, clearNonce, site] = res.headers.getSetCookie();
+      const [auth, site, ...rest] = res.headers.getSetCookie();
       assert.strictEqual(auth, 'auth_token=a.b.c; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=84600');
-      assert.ok(clearNonce.startsWith(`${(await nonceCookieOf(nonce)).split('=')[0]}=; `));
-      assert.match(clearNonce, /Max-Age=0/);
       assert.match(site, /^site_token=st; Secure; Path=\/; HttpOnly; SameSite=Lax; Max-Age=\d+$/);
       assert.doesNotMatch(site, /Max-Age=0(?:;|$)/);
-      assert.strictEqual(res.headers.getSetCookie().filter((c) => c.startsWith('site_token=')).length, 1);
+      assert.deepStrictEqual(rest, []);
     });
 
-    it('sends the client secret when one is configured', async () => {
-      stubFetch([
-        ['https://ims.example/', imsTokens],
-        ['https://api.aem.live/', () => json({})],
-      ]);
-      const { nonce, state } = await start();
-
-      await siteAck({
-        req: new Request(`https://${SITE}/.login/ack?code=c&state=${encodeURIComponent(state)}`, { headers: { Cookie: await nonceCookieOf(nonce) } }),
-        env: { ...env, IMS_CLIENT_SECRET: 'shh' },
-        daCtx: { org: 'org', site: 'site' },
-      });
-
-      assert.strictEqual(new URLSearchParams(calls[0].init.body.toString()).get('client_secret'), 'shh');
-    });
-
-    it('refuses without the nonce cookie and never calls IMS', async () => {
-      stubFetch([]);
-      const { state } = await start();
-
-      const res = await ack({ state });
-
-      assert.strictEqual(res.status, 403);
-      assert.strictEqual(calls.length, 0);
-    });
-
-    it('refuses a nonce from another login', async () => {
-      stubFetch([]);
-      const { state } = await start();
-      const { nonce: other } = await start();
-
-      const res = await ack({ state, nonce: other });
-
-      assert.strictEqual(res.status, 403);
-      assert.strictEqual(calls.length, 0);
-    });
-
-    it('lets two tabs sign in at the same time', async () => {
-      stubFetch([
-        ['https://ims.example/', imsTokens],
-        ['https://api.aem.live/', () => json({})],
-      ]);
-      const first = await start('/first');
-      const second = await start('/second');
-      const cookies = `${await nonceCookieOf(first.nonce)}; ${await nonceCookieOf(second.nonce)}`;
-
-      const secondDone = await ack({ state: second.state, cookies });
-      const firstDone = await ack({ state: first.state, cookies });
-
-      assert.strictEqual(secondDone.headers.get('Location'), `https://${SITE}/second`);
-      assert.strictEqual(firstDone.headers.get('Location'), `https://${SITE}/first`);
-    });
-
-    it('refuses a nonce cookie named for another login', async () => {
-      stubFetch([]);
-      const { state, nonce } = await start();
-      const { nonce: other } = await start();
-      const otherName = (await nonceCookieOf(other)).split('=')[0];
-
-      const res = await ack({ state, cookies: `${otherName}=${nonce}` });
-
-      assert.strictEqual(res.status, 403);
-      assert.strictEqual(calls.length, 0);
-    });
-
-    it('refuses a state started on another site', async () => {
-      stubFetch([]);
-      const { state, nonce } = await start();
-
-      const res = await ack({ state, nonce, host: 'main--other--org.preview.da.live' });
-
-      assert.strictEqual(res.status, 400);
-      assert.strictEqual(calls.length, 0);
-    });
-
-    it('reports an IMS error with a link to retry', async () => {
-      stubFetch([]);
-      const { state, nonce } = await start();
-
-      const res = await ack({
-        state, nonce, code: null, error: 'access_denied',
-      });
-
-      assert.strictEqual(res.status, 403);
-      assert.match(await res.text(), /href="\/\.login\?path=%2Fdocs%2Fpage%3Fx%3D1"/);
-      const nonceName = (await nonceCookieOf(nonce)).split('=')[0];
-      assert.ok(res.headers.getSetCookie().some((c) => c.startsWith(`${nonceName}=; `) && c.includes('Max-Age=0')));
-      assert.strictEqual(calls.length, 0);
-    });
-
-    it('answers 502 and sets no auth cookie when IMS refuses the code', async () => {
-      stubFetch([['https://ims.example/', () => json({ error: 'invalid_grant' }, 400)]]);
-      const { state, nonce } = await start();
-      const saved = console.warn;
-      console.warn = () => {};
-
-      let res;
-      try {
-        res = await ack({
-          state,
-          cookies: `auth_token=old.auth; site_token=old.site; ${await nonceCookieOf(nonce)}`,
-        });
-      } finally {
-        console.warn = saved;
+    it('refuses a post from any other origin and never calls the AEM API', async () => {
+      for (const origin of ['https://main--evil--attacker.preview.da.live', `https://${SITE}`, 'null', null]) {
+        stubFetch([]);
+        // eslint-disable-next-line no-await-in-loop
+        const res = await ack({ origin });
+        assert.strictEqual(res.status, 403, `Origin ${origin}`);
+        assert.ok(!res.headers.getSetCookie().some((c) => c.startsWith('auth_token=')));
+        assert.strictEqual(calls.length, 0);
       }
+    });
 
-      assert.strictEqual(res.status, 502);
-      assert.ok(!res.headers.getSetCookie().some((c) => c.startsWith('auth_token=')));
-      assert.ok(!res.headers.getSetCookie().some((c) => c.startsWith('site_token=')));
-      assert.strictEqual(res.headers.getSetCookie().length, 1);
-      assert.ok(nonceSetCookie(res).startsWith(`${(await nonceCookieOf(nonce)).split('=')[0]}=; `));
-      assert.match(nonceSetCookie(res), /Max-Age=0/);
+    it('refuses a host that is not a site', async () => {
+      stubFetch([]);
+
+      const res = await ack({ host: 'main--site--org.ue.da.live' });
+
+      assert.strictEqual(res.status, 403);
+      assert.strictEqual(res.headers.getSetCookie().length, 0);
+    });
+
+    it('refuses an empty token', async () => {
+      stubFetch([]);
+      for (const token of [null, '', '<>"']) {
+        // eslint-disable-next-line no-await-in-loop
+        const res = await ack({ token });
+        assert.strictEqual(res.status, 400);
+        assert.strictEqual(res.headers.getSetCookie().length, 0);
+      }
+      assert.strictEqual(calls.length, 0);
+    });
+
+    it('keeps only token characters in the cookie', async () => {
+      stubFetch([['https://api.aem.live/', () => json({})]]);
+
+      const res = await ack({ token: 'a.b.c; Domain=evil' });
+
+      assert.ok(res.headers.getSetCookie()[0].startsWith('auth_token=a.b.cDomain=evil; Secure;'));
+    });
+
+    it('never returns outside the site or to the login routes', async () => {
+      stubFetch([['https://api.aem.live/', () => json({})]]);
+      for (const path of ['//evil.com', 'https://evil.com/', '/.logout', null]) {
+        // eslint-disable-next-line no-await-in-loop
+        const res = await ack({ path });
+        assert.strictEqual(res.headers.get('Location'), `https://${SITE}/`, `path ${path}`);
+      }
     });
 
     [
@@ -700,38 +644,17 @@ describe('login', () => {
       ['cannot be reached', () => { throw new TypeError('fetch failed'); }],
     ].forEach(([scenario, exchange]) => {
       it(`clears stale site cookies and keeps the new auth cookie when the site ${scenario}`, async () => {
-        stubFetch([
-          ['https://ims.example/', imsTokens],
-          ['https://api.aem.live/', exchange],
-        ]);
-        const { state, nonce } = await start();
-        const savedWarn = console.warn;
-        const savedError = console.error;
-        console.warn = () => {};
-        console.error = () => {};
+        stubFetch([['https://api.aem.live/', exchange]]);
 
-        let res;
-        try {
-          res = await ack({
-            state,
-            cookies: `auth_token=old.auth; site_token=old.site; ${await nonceCookieOf(nonce)}`,
-          });
-        } finally {
-          console.warn = savedWarn;
-          console.error = savedError;
-        }
+        const res = await quietly(() => ack({ cookies: 'auth_token=old.auth; site_token=old.site' }));
 
-        assert.strictEqual(res.status, 302);
+        assert.strictEqual(res.status, 303);
         assert.strictEqual(res.headers.get('Location'), `https://${SITE}/docs/page?x=1`);
-        const set = res.headers.getSetCookie();
-        assert.strictEqual(set[0], 'auth_token=a.b.c; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=84600');
-        assert.ok(nonceSetCookie(res).startsWith(`${(await nonceCookieOf(nonce)).split('=')[0]}=; `));
-        assert.match(nonceSetCookie(res), /Max-Age=0/);
-        assert.deepStrictEqual(set.filter((c) => c.startsWith('site_token=')), [
+        assert.deepStrictEqual(res.headers.getSetCookie(), [
+          'auth_token=a.b.c; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=84600',
           'site_token=; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
           'site_token=; Secure; Path=/; HttpOnly; SameSite=None; Partitioned; Max-Age=0',
         ]);
-        assert.strictEqual(set.length, 4);
       });
     });
   });

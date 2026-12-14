@@ -36,6 +36,10 @@ describe('POST handler', () => {
           called = 'beginLogin';
           return new Response(null, { status: 303 });
         },
+        siteAck: async () => {
+          called = 'siteAck';
+          return new Response(null, { status: 303 });
+        },
       },
     })).default;
   });
@@ -63,6 +67,18 @@ describe('POST handler', () => {
       assert.strictEqual(res.status, 404);
       assert.strictEqual(called, undefined);
       assert.strictEqual(writes, 0);
+    });
+
+    it('takes the token on a site and never writes it to the content store', async () => {
+      await post('https://main--site--org.preview.da.live/.login/ack');
+      assert.strictEqual(called, 'siteAck');
+      assert.strictEqual(writes, 0);
+    });
+
+    it('leaves /.login/ack to the site when login is not configured', async () => {
+      await post('https://main--site--org.preview.da.live/.login/ack', {});
+      assert.strictEqual(called, undefined);
+      assert.strictEqual(writes, 1);
     });
   });
 

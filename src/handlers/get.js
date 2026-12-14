@@ -14,8 +14,8 @@ import { handleAEMProxyRequest } from '../routes/aem-proxy.js';
 import { getCookie } from '../routes/cookie.js';
 import { daSourceGet } from '../routes/da-admin.js';
 import {
-  LOGIN_ACK_PATH, LOGIN_PATH, LOGOUT_PATH, confirmLogin, isLoginEnabled, logout, relayAck, siteAck,
-  startLogin,
+  LOGIN_ACK_PATH, LOGIN_PATH, LOGOUT_PATH, confirmLogin, isLoginEnabled, logout, relayAck,
+  siteAckGet, startLogin,
 } from '../routes/login.js';
 import { isSheetQuery } from '../utils/sheet.js';
 import { UpstreamError } from '../utils/upstream.js';
@@ -37,7 +37,7 @@ export default async function getHandler({ req, env, daCtx }) {
 
   if (path.startsWith('/gimme_cookie')) return getCookie({ req, env, daCtx });
   if (loginEnabled && path === LOGIN_PATH) return startLogin({ req, env });
-  if (loginEnabled && path === LOGIN_ACK_PATH) return siteAck({ req, env, daCtx });
+  if (loginEnabled && path === LOGIN_ACK_PATH) return siteAckGet({ req });
   if (loginEnabled && path === LOGOUT_PATH) return logout({ req, env });
 
   const resourceRegex = /\.(css|js|js\.map|xml|woff|woff2|otf|ttf|plain\.html|html|mp4)$/i;

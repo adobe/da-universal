@@ -118,7 +118,6 @@ describe('GET handler', () => {
           startLogin: route('startLogin'),
           confirmLogin: route('confirmLogin'),
           relayAck: route('relayAck'),
-          siteAck: route('siteAck'),
           logout: route('logout'),
         },
       })).default;
@@ -145,11 +144,17 @@ describe('GET handler', () => {
       assert.strictEqual(called, undefined);
     });
 
-    it('starts and finishes the login on a site', async () => {
+    it('starts the login on a site', async () => {
       await get('https://main--site--org.preview.da.live/.login?path=/x');
       assert.strictEqual(called, 'startLogin');
-      await get('https://main--site--org.preview.da.live/.login/ack?code=c&state=s');
-      assert.strictEqual(called, 'siteAck');
+    });
+
+    it('takes no code or token by GET on a site, and goes home', async () => {
+      const res = await get('https://main--site--org.preview.da.live/.login/ack?code=c&state=s&token=t');
+      assert.strictEqual(res.status, 303);
+      assert.strictEqual(res.headers.get('Location'), 'https://main--site--org.preview.da.live/');
+      assert.strictEqual(res.headers.getSetCookie().length, 0);
+      assert.strictEqual(called, undefined);
     });
 
     it('leaves /.login to the site when login is not configured', async () => {

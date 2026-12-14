@@ -11,12 +11,18 @@
  */
 import { get404 } from '../responses/index.js';
 import { daSourcePost } from '../routes/da-admin.js';
-import { LOGIN_PATH, beginLogin, isLoginEnabled } from '../routes/login.js';
+import {
+  LOGIN_ACK_PATH, LOGIN_PATH, beginLogin, isLoginEnabled, siteAck,
+} from '../routes/login.js';
 
 export default async function postHandler({ req, env, daCtx }) {
   // the login host has no ref--site--org, so it is answered before the site check
-  if (isLoginEnabled(env) && new URL(req.url).hostname === env.LOGIN_HOST) {
-    return daCtx.path === LOGIN_PATH ? beginLogin({ req, env }) : get404();
+  if (isLoginEnabled(env)) {
+    if (new URL(req.url).hostname === env.LOGIN_HOST) {
+      return daCtx.path === LOGIN_PATH ? beginLogin({ req, env }) : get404();
+    }
+    // the token from the login host, never a write to the content store
+    if (daCtx.path === LOGIN_ACK_PATH) return siteAck({ req, env, daCtx });
   }
 
   if (!daCtx.site) return get404();
