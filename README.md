@@ -38,24 +38,39 @@ removed; `HEAD` requests are unchanged.
 Sites on `${ref}--${site}--${org}.preview.da.live` can sign the author in with IMS at the top level,
 without the editor iframe that `/gimme_cookie` needs.
 
-1. `GET /.login?path=/page` on the site sets a `login_nonce_<hash>` cookie
-   (`HttpOnly; SameSite=Lax; Path=/.login`, 10 minutes) and redirects to IMS. Each attempt has its own
-   cookie, named after the start of the nonce hash, so logins started in two tabs don't interfere. The request uses the
-   authorization code flow with PKCE (S256).
-   The `state` is `base64url(json).base64url(HMAC-SHA-256)`, signed with `LOGIN_STATE_SIGN_SECRET`.
-   It holds the site host, the return path, a SHA-256 hash of the nonce, and an expiry.
-2. IMS only accepts fixed redirect URIs, so it calls back to the relay, `https://login.preview.da.live/.login/ack`.
-   That host verifies the state signature and that the host is a `ref--site--org` preview host. It then
-   redirects the code, unexchanged, with the state to the site's `/.login/ack`.
-3. The site's `/.login/ack` verifies the state again and checks that it was started on this host. It also
-   checks that the nonce cookie matches the hash in the state. Only then does it redeem the code at
-   `/ims/token/v3`, using the PKCE verifier derived from the nonce. A code that leaks on the way can't be
-   redeemed without that browser's cookie.
-   Like `/gimme_cookie`, it then exchanges the IMS token for a site token. It sets
-   `auth_token` and `site_token` as `HttpOnly; Secure; SameSite=Lax` (not partitioned) and
-   redirects to the return path.
+The whole IMS exchange happens on the login host, `login.preview.da.live`, so an authorization code never
+reaches a preview site. Any preview host can run its own JS, and an attacker could own one.
+
+1. `GET /.login?path=/page` on the site redirects to `https://login.preview.da.live/.login?h=<site host>&path=/page`.
+   It sets no cookie.
+2. The login host shows a page that names the site and asks the author to continue. The page can't be
+   framed (`frame-ancestors 'none'`, `X-Frame-Options: DENY`). Continue submits a form, `POST /.login`, to
+   the login host. That POST is accepted only with `Sec-Fetch-Site: same-origin` and
+   `Origin: https://login.preview.da.live`, so no other site can skip the page.
+3. The login host sets a `__Host-login_nonce_<hash>` cookie (`HttpOnly; Secure; SameSite=Lax; Path=/`,
+   10 minutes) and redirects to IMS. Each attempt has its own cookie, named after the start of the nonce
+   hash, so logins started in two tabs don't interfere. Because of the `__Host-` prefix, no preview site can
+   set or replace it. The request uses the authorization code flow with PKCE (S256), with a verifier derived
+   from the nonce. The `state` is `base64url(json).base64url(HMAC-SHA-256)`, signed with
+   `LOGIN_STATE_SIGN_SECRET`. It holds the site host, the return path, a SHA-256 hash of the nonce, and an
+   expiry.
+4. IMS calls back to `https://login.preview.da.live/.login/ack`. The login host verifies the state signature
+   and that the host is a `ref--site--org` preview host. It then checks that the nonce cookie of this
+   browser matches the hash in the state, so a login started in one browser can't be finished in another.
+   Only then does it redeem the code at `/ims/token/v3` and expire the nonce cookie.
+   It answers with a page that posts the token to `https://<site>/.login/ack` in a form that submits itself.
+   The token is never put in a URL. The page sends `Referrer-Policy: strict-origin`, because with
+   `no-referrer` the browser would send `Origin: null` on the post.
+5. The site's `POST /.login/ack` accepts the token only when `Origin` is `https://login.preview.da.live`,
+   which no page can forge. Like `/gimme_cookie`, it then exchanges the IMS token for a site token. It sets
+   `auth_token` and `site_token` as `HttpOnly; Secure; SameSite=Lax` (not partitioned) and redirects to the
+   return path with a 303.
    `auth_token` lasts 84600 seconds, like the one `/gimme_cookie` sets; `site_token` lasts until the
-   site token expires.
+   site token expires. A `GET /.login/ack` on the site takes nothing and redirects to `/`.
+
+Preview sites can't install service workers: the worker answers 403 to any request with
+`Service-Worker: script` on a preview host. A service worker would see the login host's post to
+`/.login/ack` and could hand the token to the site's JS.
 
 `GET /.logout?path=/page` on the site expires `auth_token` and `site_token`, both the `/.login` cookies
 and the partitioned ones `/gimme_cookie` sets, and redirects to the return path. It only signs out when the
@@ -73,12 +88,12 @@ Configuration: `IMS_HOST`, `IMS_CLIENT_ID`, `IMS_SCOPE`, `LOGIN_HOST` and `LOGIN
 `LOGIN_STATE_SIGN_SECRET` secret, set separately for each environment. `IMS_CLIENT_SECRET` is optional and is
 sent only when set. Without these vars the `/.login` routes are off, which is the case in dev.
 
-| Env | Sites | Relay | IMS |
+| Env | Sites | Login host | IMS |
 |-----|-------|-------|-----|
 | prod | `*.preview.da.live` | `login.preview.da.live` | `ims-na1.adobelogin.com` |
 | stage | `*.stage-preview.da.live` | `login.stage-preview.da.live` | `ims-na1-stg1.adobelogin.com` |
 
-The relay URL `https://<relay>/.login/ack` must be registered as a redirect URI for the client on that IMS.
+The URL `https://<login host>/.login/ack` must be registered as a redirect URI for the client on that IMS.
 
 ## Developing locally
 
