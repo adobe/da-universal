@@ -43,10 +43,16 @@ function redirect(location, cookies = [], status = 302) {
 
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-const UNFRAMEABLE = {
-  'X-Frame-Options': 'DENY',
-  'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
-};
+// enables Continue once the page has been visible and focused for a moment
+const CONSENT_DELAY_MS = 500;
+const consentScript = (nonce) => `<script nonce="${nonce}">(() => {`
+  + 'const b = document.getElementById("continue"); let t;'
+  + 'const off = () => { clearTimeout(t); b.disabled = true; };'
+  + 'const arm = () => { off(); if (document.visibilityState === "visible" && document.hasFocus()) '
+  + `t = setTimeout(() => { b.disabled = false; }, ${CONSENT_DELAY_MS}); };`
+  + 'b.hidden = false; addEventListener("focus", arm); addEventListener("blur", off);'
+  + 'document.addEventListener("visibilitychange", arm); arm();'
+  + '})();</script>';
 
 /**
  * A failure page. `retryHost` makes the retry link absolute, for pages the login host renders.
@@ -132,16 +138,25 @@ export function confirmLogin({ req, env }) {
   const path = safePath(searchParams.get('path'));
 
   const site = escapeHtml(host);
+  const nonce = crypto.randomUUID();
+  // without JS the script cannot enable the hidden button, so <noscript> offers a plain one
   const body = `<html><head><title>Sign in</title></head><body><h1>Sign in to ${site}?</h1>`
     + `<p>You are signing in to <b>${site}</b> with your Adobe account. Pages on that site can then read and change its content as you.</p>`
     + `<form method="POST" action="${LOGIN_PATH}"><input type="hidden" name="h" value="${site}">`
-    + `<input type="hidden" name="path" value="${escapeHtml(path)}"><button type="submit">Continue</button></form>`
-    + `<p><a href="https://${site}/">Cancel</a></p></body></html>`;
+    + `<input type="hidden" name="path" value="${escapeHtml(path)}">`
+    + '<button id="continue" type="submit" disabled hidden>Continue</button>'
+    + '<noscript><button type="submit">Continue</button></noscript></form>'
+    + `<p><a href="https://${site}/">Cancel</a></p>${consentScript(nonce)}</body></html>`;
   return new Response(body, {
     status: 200,
-    // no-referrer would make the browser send Origin: null on the Continue post
+    // no-referrer would make the browser send Origin: null on the Continue post. No form-action:
+    // browsers apply it to the redirect to IMS
     headers: {
-      ...LOGIN_HEADERS, ...UNFRAMEABLE, 'Content-Type': 'text/html', 'Referrer-Policy': 'same-origin',
+      ...LOGIN_HEADERS,
+      'Content-Type': 'text/html',
+      'Referrer-Policy': 'same-origin',
+      'X-Frame-Options': 'DENY',
+      'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; frame-ancestors 'none'`,
     },
   });
 }

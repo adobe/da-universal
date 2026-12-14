@@ -233,12 +233,16 @@ describe('worker fetch handler', () => {
       worker = (await esmock('../src/index.js', HANDLER_MOCKS)).default;
     });
 
-    it('refuses a service worker script on a preview site', async () => {
-      const res = await fetchAsWorker('https://main--site--org.preview.da.live/sw.js');
+    it('answers a service worker script on a preview site with one that removes itself', async () => {
+      const res = await fetchAsWorker('https://main--site--org.preview.da.live/any/path/sw.js');
 
-      assert.strictEqual(res.status, 403);
+      assert.strictEqual(res.status, 200);
+      assert.strictEqual(res.headers.get('Content-Type'), 'text/javascript');
       assert.strictEqual(res.headers.get('Cache-Control'), 'no-store');
-      assert.strictEqual(await res.text(), '');
+      const body = await res.text();
+      assert.ok(body.includes('self.skipWaiting()'), body);
+      assert.ok(body.includes('self.registration.unregister()'), body);
+      assert.ok(!body.includes('fetch'), body);
     });
 
     it('serves the same script when it is not fetched as a service worker', async () => {

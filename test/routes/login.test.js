@@ -143,6 +143,32 @@ describe('login', () => {
       assert.deepStrictEqual(res.headers.getSetCookie(), []);
     });
 
+    it('keeps Continue disabled until a script enables it after a delay', async () => {
+      const res = await confirm(`h=${SITE}`);
+      const body = await res.text();
+      const csp = res.headers.get('Content-Security-Policy');
+
+      assert.ok(body.includes('<button id="continue" type="submit" disabled hidden>Continue</button>'), body);
+      const nonce = csp.match(/script-src 'nonce-([^']+)'/)?.[1];
+      assert.ok(nonce, csp);
+      assert.ok(body.includes(`<script nonce="${nonce}">`), body);
+      assert.ok(body.includes('setTimeout(() => { b.disabled = false; }, 500)'), body);
+      assert.ok(body.includes('addEventListener("blur", off)'), body);
+      assert.ok(body.includes('"visibilitychange", arm'), body);
+      assert.ok(!csp.includes('form-action'), csp);
+    });
+
+    it('offers a plain Continue without JS', async () => {
+      const body = await (await confirm(`h=${SITE}`)).text();
+      assert.ok(body.includes('<noscript><button type="submit">Continue</button></noscript></form>'), body);
+    });
+
+    it('uses a new script nonce for every page', async () => {
+      const csp1 = (await confirm(`h=${SITE}`)).headers.get('Content-Security-Policy');
+      const csp2 = (await confirm(`h=${SITE}`)).headers.get('Content-Security-Policy');
+      assert.notStrictEqual(csp1, csp2);
+    });
+
     // with no-referrer a browser sends Origin: null on the Continue post, and beginLogin refuses it
     it('keeps the Origin header on the Continue post, without a referrer for other sites', async () => {
       const res = await confirm(`h=${SITE}`);

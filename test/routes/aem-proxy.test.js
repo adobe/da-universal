@@ -365,6 +365,45 @@ describe('AEM proxy script compatibility', () => {
   });
 });
 
+describe('AEM proxy Vary: Service-Worker', () => {
+  let handleAEMProxyRequest;
+  const env = { LOGIN_SITE_SUFFIX: '.preview.da.live' };
+  const proxy = (url, contentType, headers = {}) => {
+    globalThis.fetch = async () => new Response('x', { headers: { 'Content-Type': contentType, ...headers } });
+    const req = new Request(url);
+    return handleAEMProxyRequest({ req, env, daCtx: getDaCtx(req) });
+  };
+
+  beforeEach(async () => {
+    ({ handleAEMProxyRequest } = await esmock('../../src/routes/aem-proxy.js'));
+  });
+
+  afterEach(() => {
+    delete globalThis.fetch;
+  });
+
+  it('varies a script on a preview site, keeping its Vary', async () => {
+    const res = await proxy('https://main--site--org.preview.da.live/sw.js', 'application/javascript', { Vary: 'Accept-Encoding' });
+    assert.strictEqual(res.headers.get('Vary'), 'Accept-Encoding, Service-Worker');
+  });
+
+  it('varies the compatibility-patched scripts.js too', async () => {
+    const res = await proxy('https://main--site--org.preview.da.live/scripts/scripts.js', 'text/javascript');
+    assert.ok(await res.text() !== 'x');
+    assert.strictEqual(res.headers.get('Vary'), 'Service-Worker');
+  });
+
+  it('leaves anything that is not a script alone', async () => {
+    const res = await proxy('https://main--site--org.preview.da.live/styles/styles.css', 'text/css');
+    assert.strictEqual(res.headers.get('Vary'), null);
+  });
+
+  it('leaves scripts on editor hosts alone', async () => {
+    const res = await proxy('https://main--site--org.ue.da.live/sw.js', 'application/javascript');
+    assert.strictEqual(res.headers.get('Vary'), null);
+  });
+});
+
 describe('AEM proxy upstream failures', () => {
   let handleAEMProxyRequest;
   const env = { UE_HOST: 'test-host', UE_SERVICE: 'test-service' };

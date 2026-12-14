@@ -39,15 +39,23 @@ function withCorsHeaders(response, req) {
   });
 }
 
+function serviceWorkerRemover() {
+  const script = "self.addEventListener('install', () => self.skipWaiting());\n"
+    + "self.addEventListener('activate', (e) => e.waitUntil(self.registration.unregister()));\n";
+  return new Response(script, {
+    status: 200,
+    headers: { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' },
+  });
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
 
-    // A service worker on a preview site could catch the login host's POST to /.login/ack and
-    // hand the token to the site's own JS, so no site may install one.
+    // preview sites don't use service workers
     if (req.headers.get('Service-Worker') === 'script'
       && isLoginSiteHost(url.hostname, env.LOGIN_SITE_SUFFIX)) {
-      return new Response(null, { status: 403, headers: { 'Cache-Control': 'no-store' } });
+      return serviceWorkerRemover();
     }
 
     if (url.pathname === '/favicon.ico') return get404();
