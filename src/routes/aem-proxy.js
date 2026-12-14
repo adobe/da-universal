@@ -22,6 +22,8 @@ export async function handleAEMProxyRequest({ req, env, daCtx }) {
   // eslint-disable-next-line no-param-reassign
   req = new Request(aemUrl, req);
   req.headers.set('Origin', new URL(aemCtx.previewUrl).origin);
+  // the browser's cookies carry the author's IMS token; aem only needs the site token
+  req.headers.delete('Cookie');
 
   // Add site token if available
   if (daCtx.siteToken) {

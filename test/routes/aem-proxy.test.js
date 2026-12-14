@@ -121,7 +121,7 @@ describe('native AEM HEAD proxying', () => {
     it(`forwards HEAD for ${path} without reading a response body`, async () => {
       const req = new Request(`https://main--site--org.preview.da.live${path}`, {
         method: 'HEAD',
-        headers: { 'x-site-token': 'token site-secret' },
+        headers: { 'x-site-token': 'token site-secret', Cookie: 'auth_token=ims-secret' },
       });
       const handler = (await esmock('../../src/handlers/head.js', {
         '../../src/routes/da-admin.js': {
@@ -141,6 +141,7 @@ describe('native AEM HEAD proxying', () => {
         assert.strictEqual(upstreamReq.url, `https://main--site--org.aem.page${path}`);
         assert.strictEqual(upstreamReq.headers.get('Origin'), 'https://main--site--org.aem.page');
         assert.strictEqual(upstreamReq.headers.get('Authorization'), 'token site-secret');
+        assert.strictEqual(upstreamReq.headers.get('Cookie'), null);
         assert.strictEqual(options.cf.cacheTtl, 0);
         const response = new Response(null, { headers });
         response.text = () => assert.fail('HEAD must not read the upstream body');

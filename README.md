@@ -85,6 +85,12 @@ hosts and 403 pages get no link.
 A site can hold both the partitioned `/gimme_cookie` cookie and the `/.login` one. The worker reads the
 last `auth_token` and `site_token` the browser sends, which is the newest.
 
+Every preview site is the same site to the browser, so `SameSite=Lax` doesn't stop another preview site
+from posting with this site's cookies. A content `POST` is therefore accepted only when `Origin` is the
+site's own origin (same `ref--site--org`) or a trusted editor origin. Without an `Origin`, it is refused
+when it would authenticate with the `auth_token` cookie and accepted with an `Authorization` header.
+Requests proxied to aem.page carry no cookies, only the site token as `Authorization`.
+
 Configuration: `IMS_HOST`, `IMS_CLIENT_ID`, `IMS_SCOPE`, `LOGIN_HOST` and `LOGIN_SITE_SUFFIX` vars, plus the
 `LOGIN_STATE_SIGN_SECRET` secret, set separately for each environment. `IMS_CLIENT_SECRET` is optional and is
 sent only when set. Without these vars the `/.login` routes are off, which is the case in dev.

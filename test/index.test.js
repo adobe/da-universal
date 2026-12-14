@@ -216,7 +216,7 @@ describe('worker fetch handler', () => {
     it('keeps it for an untrusted origin too', async () => {
       const worker = await busWorker();
 
-      const res = await worker.fetch(uePost('https://evil.example.com'), {});
+      const res = await worker.fetch(uePost('https://main--site--org.ue.da.live'), {});
 
       assert.strictEqual(res.headers.get('Allow'), 'GET, HEAD, OPTIONS');
       assert.strictEqual(res.headers.get('Access-Control-Allow-Origin'), '*');

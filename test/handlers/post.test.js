@@ -101,4 +101,37 @@ describe('POST handler', () => {
     assert.strictEqual(res.status, 201);
     assert.strictEqual(writes, 1);
   });
+
+  describe('write origin', () => {
+    const SITE = 'https://main--site--org.preview.da.live';
+    const post = (headers) => {
+      const req = new Request(`${SITE}/folder/content`, { method: 'POST', headers });
+      return postHandler({ req, env: {}, daCtx: getDaCtx(req) });
+    };
+
+    [
+      ['another site', { Origin: 'https://main--site2--org2.preview.da.live', Cookie: 'auth_token=t' }],
+      ['another branch of the site', { Origin: 'https://feat--site--org.preview.da.live', Cookie: 'auth_token=t' }],
+      ['another site, even with an Authorization header', { Origin: 'https://main--site2--org2.preview.da.live', Authorization: 'Bearer t' }],
+      ['no origin with the auth cookie', { Cookie: 'auth_token=t' }],
+    ].forEach(([name, headers]) => {
+      it(`refuses a write from ${name}`, async () => {
+        const res = await post(headers);
+        assert.strictEqual(res.status, 403);
+        assert.strictEqual(writes, 0);
+      });
+    });
+
+    [
+      ['the site itself with the auth cookie', { Origin: SITE, Cookie: 'auth_token=t' }],
+      ['a trusted editor', { Origin: 'https://da.live', Cookie: 'auth_token=t' }],
+      ['no origin with an Authorization header', { Authorization: 'Bearer t', Cookie: 'auth_token=t' }],
+    ].forEach(([name, headers]) => {
+      it(`forwards a write from ${name}`, async () => {
+        const res = await post(headers);
+        assert.strictEqual(res.status, 201);
+        assert.strictEqual(writes, 1);
+      });
+    });
+  });
 });
