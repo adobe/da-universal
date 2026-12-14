@@ -9,7 +9,9 @@
  * OF ANY KIND, either express or implied. See the License for the specific language
  * governing permissions and limitations under the License.
  */
-import { buildCookie, exchangeSiteToken, siteTokenCookie } from './cookie.js';
+import {
+  authTokenCookie, buildCookie, exchangeSiteToken, siteTokenCookie,
+} from './cookie.js';
 import {
   STATE_TTL_SECONDS, hashNonce, isLoginSiteHost, pkceChallenge, pkceVerifier,
   safePath, signState, verifyState,
@@ -21,8 +23,6 @@ import {
 export const LOGIN_PATH = '/.login';
 export const LOGIN_ACK_PATH = '/.login/ack';
 export const LOGOUT_PATH = '/.logout';
-// same lifetime as the cookie gimme_cookie sets
-const AUTH_MAX_AGE = 84600;
 
 const LOGIN_HEADERS = {
   'Cache-Control': 'no-store',
@@ -326,7 +326,7 @@ export async function siteAck({ req, env, daCtx }) {
   if (!accessToken) return failure(400, 'The sign in response carried no token.', { retryPath: '/' });
   const path = safePath(formString(form, 'path'));
 
-  const cookies = [buildCookie(AUTH_COOKIE, accessToken, { sameSite: 'Lax', maxAge: AUTH_MAX_AGE })];
+  const cookies = [authTokenCookie(accessToken, { sameSite: 'Lax' })];
 
   const { org, site } = daCtx;
   const siteTokenData = await exchangeSiteToken(env, org, site, accessToken);

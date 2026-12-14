@@ -25,6 +25,12 @@ export function buildCookie(name, value, {
   return cookie;
 }
 
+const AUTH_MAX_AGE = 84600;
+
+export function authTokenCookie(authToken, options = {}) {
+  return buildCookie(AUTH_COOKIE, authToken, { ...options, maxAge: AUTH_MAX_AGE });
+}
+
 // siteTokenExpiry is in milliseconds
 export function siteTokenCookie({ siteToken, siteTokenExpiry }, options = {}) {
   const maxAge = Math.floor((siteTokenExpiry - Date.now()) / 1000);
@@ -83,7 +89,7 @@ export async function getCookie({ req, env, daCtx }) {
 
       const respHeaders = new Headers();
       respHeaders.append('Content-Type', 'text/plain');
-      respHeaders.append('Set-Cookie', buildCookie(AUTH_COOKIE, cookieValue, { maxAge: 84600 }));
+      respHeaders.append('Set-Cookie', authTokenCookie(cookieValue));
 
       // Try to exchange for site token
       if (org && site && !daCtx.siteToken) {
