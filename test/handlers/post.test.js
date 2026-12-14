@@ -19,9 +19,11 @@ const { getDaCtx } = await import('../../src/utils/daCtx.js');
 describe('POST handler', () => {
   let postHandler;
   let writes;
+  let called;
 
   beforeEach(async () => {
     writes = 0;
+    called = undefined;
     postHandler = (await esmock('../../src/handlers/post.js', {
       '../../src/routes/da-admin.js': {
         daSourcePost: async () => {
@@ -29,7 +31,39 @@ describe('POST handler', () => {
           return new Response('', { status: 201 });
         },
       },
+      '../../src/routes/login.js': {
+        beginLogin: async () => {
+          called = 'beginLogin';
+          return new Response(null, { status: 303 });
+        },
+      },
     })).default;
+  });
+
+  describe('login', () => {
+    const env = {
+      IMS_HOST: 'https://ims.example',
+      IMS_CLIENT_ID: 'darkalley',
+      LOGIN_HOST: 'login.preview.da.live',
+      LOGIN_SITE_SUFFIX: '.preview.da.live',
+    };
+    const post = (url, e = env) => {
+      const req = new Request(url, { method: 'POST' });
+      return postHandler({ req, env: e, daCtx: getDaCtx(req) });
+    };
+
+    it('begins the login when the confirm page on the login host is submitted', async () => {
+      await post('https://login.preview.da.live/.login');
+      assert.strictEqual(called, 'beginLogin');
+      assert.strictEqual(writes, 0);
+    });
+
+    it('answers nothing else on the login host', async () => {
+      const res = await post('https://login.preview.da.live/other');
+      assert.strictEqual(res.status, 404);
+      assert.strictEqual(called, undefined);
+      assert.strictEqual(writes, 0);
+    });
   });
 
   // the store url is built from org and site, so a hostname naming neither would send the author

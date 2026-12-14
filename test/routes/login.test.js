@@ -14,26 +14,29 @@
 import assert from 'assert';
 
 const {
-  startLogin, relayAck, siteAck, logout, loginPrompt,
+  startLogin, confirmLogin, beginLogin, relayAck, siteAck, logout, loginPrompt,
 } = await import('../../src/routes/login.js');
 const { signState, hashNonce, pkceChallenge } = await import('../../src/utils/login-state.js');
 const { getDaCtx } = await import('../../src/utils/daCtx.js');
 
 const SITE = 'main--site--org.preview.da.live';
+const LOGIN = 'login.preview.da.live';
 const env = {
   IMS_HOST: 'https://ims.example',
   IMS_CLIENT_ID: 'darkalley',
   IMS_SCOPE: 'AdobeID,openid',
-  LOGIN_HOST: 'login.preview.da.live',
+  LOGIN_HOST: LOGIN,
   LOGIN_SITE_SUFFIX: '.preview.da.live',
   LOGIN_STATE_SIGN_SECRET: 'secret',
   AEM_API: 'https://api.aem.live',
 };
 
-const nonceSetCookie = (res) => res.headers.getSetCookie().find((c) => c.startsWith('login_nonce_'));
+const NONCE_PREFIX = '__Host-login_nonce_';
+const nonceSetCookie = (res) => res.headers.getSetCookie().find((c) => c.startsWith(NONCE_PREFIX));
 const nonceFrom = (res) => nonceSetCookie(res).split(';')[0].split('=')[1];
 // the Cookie header a browser sends back for the nonce cookie of a login
-const nonceCookieOf = async (nonce) => `login_nonce_${(await hashNonce(nonce)).slice(0, 16)}=${nonce}`;
+const nonceCookieOf = async (nonce) => `${NONCE_PREFIX}${(await hashNonce(nonce)).slice(0, 16)}=${nonce}`;
+const statePayload = (state) => JSON.parse(Buffer.from(state.split('.')[0], 'base64url').toString());
 
 let calls;
 const stubFetch = (handlers) => {
@@ -49,10 +52,16 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status, headers: { 'content-type': 'application/json' },
 });
 
-async function start(path = '/docs/page?x=1') {
-  const res = await startLogin({
-    req: new Request(`https://${SITE}/.login?path=${encodeURIComponent(path)}`), env,
-  });
+// what a browser sends when the user clicks Continue on the login host's confirm page
+const confirmedHeaders = (e = env) => ({ 'Sec-Fetch-Site': 'same-origin', Origin: `https://${e.LOGIN_HOST}` });
+const beginReq = (fields, headers = confirmedHeaders(), e = env) => new Request(
+  `https://${e.LOGIN_HOST}/.login`,
+  { method: 'POST', body: new URLSearchParams(fields), headers },
+);
+
+async function start(path = '/docs/page?x=1', { host = SITE, e = env } = {}) {
+  const req = beginReq({ h: host, path }, confirmedHeaders(e), e);
+  const res = await beginLogin({ req, env: e });
   const authorize = new URL(res.headers.get('Location'));
   return {
     res, authorize, nonce: nonceFrom(res), state: authorize.searchParams.get('state'),
@@ -77,14 +86,88 @@ describe('login', () => {
   });
 
   describe('startLogin', () => {
+    const begin = (path) => startLogin({
+      req: new Request(`https://${SITE}/.login${path === undefined ? '' : `?path=${encodeURIComponent(path)}`}`), env,
+    });
+
+    it('sends the browser to the login host with the site and a safe path', async () => {
+      const res = await begin('/docs/page?x=1');
+
+      assert.strictEqual(res.status, 302);
+      assert.strictEqual(
+        res.headers.get('Location'),
+        `https://${LOGIN}/.login?h=${SITE}&path=%2Fdocs%2Fpage%3Fx%3D1`,
+      );
+      assert.strictEqual(res.headers.get('Cache-Control'), 'no-store');
+    });
+
+    it('sets no cookie on the site', async () => {
+      assert.deepStrictEqual((await begin('/docs/page')).headers.getSetCookie(), []);
+    });
+
+    it('drops a return path that leaves the site or goes to /.logout', async () => {
+      for (const path of ['//evil.example', '/.logout', undefined]) {
+        // eslint-disable-next-line no-await-in-loop
+        const to = new URL((await begin(path)).headers.get('Location'));
+        assert.strictEqual(to.searchParams.get('path'), '/', path);
+      }
+    });
+
+    it('is not offered on hosts outside the login suffix', async () => {
+      const res = await startLogin({ req: new Request('https://main--site--org.ue.da.live/.login'), env });
+      assert.strictEqual(res.status, 404);
+    });
+  });
+
+  describe('confirmLogin', () => {
+    const confirm = (query) => confirmLogin({ req: new Request(`https://${LOGIN}/.login?${query}`), env });
+
+    it('names the site and asks to continue, on a page that cannot be framed', async () => {
+      const res = await confirm(`h=${SITE}&path=%2Fdocs%2Fpage`);
+
+      assert.strictEqual(res.status, 200);
+      const body = await res.text();
+      assert.ok(body.includes(`Sign in to ${SITE}?`), body);
+      assert.ok(body.includes('<form method="POST" action="/.login">'), body);
+      assert.ok(body.includes(`name="h" value="${SITE}"`), body);
+      assert.ok(body.includes('name="path" value="/docs/page"'), body);
+      assert.ok(body.includes(`href="https://${SITE}/"`), body);
+      assert.strictEqual(res.headers.get('X-Frame-Options'), 'DENY');
+      assert.ok(res.headers.get('Content-Security-Policy').includes("frame-ancestors 'none'"));
+      assert.ok(res.headers.get('Content-Security-Policy').includes("default-src 'none'"));
+      assert.strictEqual(res.headers.get('Cache-Control'), 'no-store');
+      assert.deepStrictEqual(res.headers.getSetCookie(), []);
+    });
+
+    it('escapes the return path', async () => {
+      const body = await (await confirm(`h=${SITE}&path=${encodeURIComponent('/a"><script>x</script>')}`)).text();
+      assert.ok(!body.includes('<script>'), body);
+    });
+
+    it('drops a return path that leaves the site', async () => {
+      const body = await (await confirm(`h=${SITE}&path=%2F%2Fevil.example`)).text();
+      assert.ok(body.includes('name="path" value="/"'), body);
+    });
+
+    it('refuses a host that is not a site', async () => {
+      for (const h of ['evil.example', LOGIN, 'main--site--org.ue.da.live', '']) {
+        // eslint-disable-next-line no-await-in-loop
+        const res = await confirm(`h=${encodeURIComponent(h)}`);
+        assert.strictEqual(res.status, 400, h);
+      }
+      assert.strictEqual((await confirm('')).status, 400);
+    });
+  });
+
+  describe('beginLogin', () => {
     it('sends the browser to IMS with a fixed redirect URI and PKCE', async () => {
       const { res, authorize } = await start();
 
-      assert.strictEqual(res.status, 302);
+      assert.strictEqual(res.status, 303);
       assert.strictEqual(authorize.origin + authorize.pathname, 'https://ims.example/ims/authorize/v2');
       const q = authorize.searchParams;
       assert.strictEqual(q.get('client_id'), 'darkalley');
-      assert.strictEqual(q.get('redirect_uri'), 'https://login.preview.da.live/.login/ack');
+      assert.strictEqual(q.get('redirect_uri'), `https://${LOGIN}/.login/ack`);
       assert.strictEqual(q.get('response_type'), 'code');
       assert.strictEqual(q.get('scope'), 'AdobeID,openid');
       assert.strictEqual(q.get('code_challenge_method'), 'S256');
@@ -92,46 +175,65 @@ describe('login', () => {
       assert.strictEqual(res.headers.get('Cache-Control'), 'no-store');
     });
 
-    it('sets a short-lived Lax nonce cookie scoped to /.login', async () => {
+    it('sets a short-lived __Host- nonce cookie that no preview site can replace', async () => {
       const { res, nonce } = await start();
 
-      const cookie = nonceSetCookie(res);
-      assert.match(nonce, /^[0-9a-f-]{36}$/);
-      assert.ok(cookie.startsWith(await nonceCookieOf(nonce)));
-      assert.match(cookie, /HttpOnly/);
-      assert.match(cookie, /SameSite=Lax/);
-      assert.match(cookie, /Path=\/\.login;/);
-      assert.match(cookie, /Max-Age=600/);
-      assert.doesNotMatch(cookie, /Partitioned/);
+      assert.match(
+        nonceSetCookie(res),
+        /^__Host-login_nonce_[A-Za-z0-9_-]{16}=[0-9a-f-]{36}; Secure; Path=\/; HttpOnly; SameSite=Lax; Max-Age=600$/,
+      );
+      assert.ok(nonceSetCookie(res).startsWith(await nonceCookieOf(nonce)));
+      assert.strictEqual(res.headers.getSetCookie().length, 1);
     });
 
     it('does not put the nonce itself in the state', async () => {
       const { nonce, state } = await start();
 
-      const payload = JSON.parse(Buffer.from(state.split('.')[0], 'base64url').toString());
+      const payload = statePayload(state);
       assert.strictEqual(payload.h, SITE);
       assert.strictEqual(payload.p, '/docs/page?x=1');
       assert.strictEqual(payload.n, await hashNonce(nonce));
       assert.ok(!state.includes(nonce));
     });
 
-    it('drops a return path that leaves the site', async () => {
-      const { state } = await start('//evil.example');
-
-      const payload = JSON.parse(Buffer.from(state.split('.')[0], 'base64url').toString());
-      assert.strictEqual(payload.p, '/');
+    it('drops a return path that leaves the site or goes to /.logout', async () => {
+      assert.strictEqual(statePayload((await start('//evil.example')).state).p, '/');
+      assert.strictEqual(statePayload((await start('/.logout')).state).p, '/');
     });
 
-    it('does not return to /.logout after signing in', async () => {
-      const { state } = await start('/.logout');
-
-      const payload = JSON.parse(Buffer.from(state.split('.')[0], 'base64url').toString());
-      assert.strictEqual(payload.p, '/');
+    // a form on another site, auto-submitted, would otherwise skip the confirm click
+    it('refuses unless the confirm page itself sent the request', async () => {
+      for (const fetchSite of [undefined, 'same-site', 'cross-site', 'none']) {
+        const headers = { Origin: `https://${LOGIN}` };
+        if (fetchSite) headers['Sec-Fetch-Site'] = fetchSite;
+        // eslint-disable-next-line no-await-in-loop
+        const res = await beginLogin({ req: beginReq({ h: SITE, path: '/' }, headers), env });
+        assert.strictEqual(res.status, 403, fetchSite);
+        assert.deepStrictEqual(res.headers.getSetCookie(), [], fetchSite);
+        assert.strictEqual(res.headers.get('Location'), null, fetchSite);
+      }
     });
 
-    it('is not offered on hosts outside the login suffix', async () => {
-      const res = await startLogin({ req: new Request('https://main--site--org.ue.da.live/.login'), env });
-      assert.strictEqual(res.status, 404);
+    it('refuses a foreign Origin', async () => {
+      for (const origin of ['https://main--evil--attacker.preview.da.live', 'null', undefined]) {
+        const headers = { 'Sec-Fetch-Site': 'same-origin' };
+        if (origin) headers.Origin = origin;
+        // eslint-disable-next-line no-await-in-loop
+        const res = await beginLogin({ req: beginReq({ h: SITE, path: '/' }, headers), env });
+        assert.strictEqual(res.status, 403, origin);
+        assert.deepStrictEqual(res.headers.getSetCookie(), [], origin);
+      }
+    });
+
+    it('refuses a host that is not a site', async () => {
+      for (const h of ['evil.example', LOGIN, '']) {
+        // eslint-disable-next-line no-await-in-loop
+        const res = await beginLogin({ req: beginReq({ h, path: '/' }), env });
+        assert.strictEqual(res.status, 400, h);
+        assert.deepStrictEqual(res.headers.getSetCookie(), [], h);
+      }
+      const noForm = new Request(`https://${LOGIN}/.login`, { method: 'POST', headers: confirmedHeaders() });
+      assert.strictEqual((await beginLogin({ req: noForm, env })).status, 400);
     });
   });
 
@@ -269,11 +371,9 @@ describe('login', () => {
         ['https://api.aem.live/', () => json({})],
       ]);
 
-      const started = await startLogin({ req: new Request(`https://${STAGE_SITE}/.login?path=/p`), env: stageEnv });
-      const authorize = new URL(started.headers.get('Location'));
+      const { res: started, authorize, state } = await start('/p', { host: STAGE_SITE, e: stageEnv });
       assert.strictEqual(authorize.origin, 'https://ims-na1-stg1.adobelogin.com');
       assert.strictEqual(authorize.searchParams.get('redirect_uri'), 'https://login.stage-preview.da.live/.login/ack');
-      const state = authorize.searchParams.get('state');
 
       const relayed = await relayAck({
         req: new Request(`https://login.stage-preview.da.live/.login/ack?code=c&state=${encodeURIComponent(state)}`),

@@ -116,6 +116,7 @@ describe('GET handler', () => {
         '../../src/routes/aem-proxy.js': { handleAEMProxyRequest: route('aem') },
         '../../src/routes/login.js': {
           startLogin: route('startLogin'),
+          confirmLogin: route('confirmLogin'),
           relayAck: route('relayAck'),
           siteAck: route('siteAck'),
           logout: route('logout'),
@@ -131,6 +132,11 @@ describe('GET handler', () => {
     it('relays the IMS callback on the login host, which has no site', async () => {
       await get('https://login.preview.da.live/.login/ack?code=c&state=s');
       assert.strictEqual(called, 'relayAck');
+    });
+
+    it('asks to confirm the site on the login host', async () => {
+      await get('https://login.preview.da.live/.login?h=main--site--org.preview.da.live&path=/x');
+      assert.strictEqual(called, 'confirmLogin');
     });
 
     it('answers nothing else on the login host', async () => {

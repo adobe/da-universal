@@ -11,8 +11,14 @@
  */
 import { get404 } from '../responses/index.js';
 import { daSourcePost } from '../routes/da-admin.js';
+import { LOGIN_PATH, beginLogin, isLoginEnabled } from '../routes/login.js';
 
 export default async function postHandler({ req, env, daCtx }) {
+  // the login host has no ref--site--org, so it is answered before the site check
+  if (isLoginEnabled(env) && new URL(req.url).hostname === env.LOGIN_HOST) {
+    return daCtx.path === LOGIN_PATH ? beginLogin({ req, env }) : get404();
+  }
+
   if (!daCtx.site) return get404();
 
   // for now forward all POST requests to the da-admin

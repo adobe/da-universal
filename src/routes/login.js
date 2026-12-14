@@ -27,24 +27,34 @@ const LOGIN_HEADERS = {
 };
 
 // one cookie per attempt, named after the nonce hash the state carries, so a login started in
-// another tab does not replace it
-const nonceCookieName = (nonceHash) => `login_nonce_${String(nonceHash).slice(0, 16)}`;
+// another tab does not replace it. It lives on the login host only: `__Host-` forbids a Domain,
+// so no preview site can set or replace it
+const nonceCookieName = (nonceHash) => `__Host-login_nonce_${String(nonceHash).slice(0, 16)}`;
 
 const nonceCookie = (name, value, maxAge) => buildCookie(name, value, {
-  sameSite: 'Lax', path: LOGIN_PATH, maxAge,
+  sameSite: 'Lax', path: '/', maxAge,
 });
 
-function redirect(location, cookies = []) {
+function redirect(location, cookies = [], status = 302) {
   const headers = new Headers({ ...LOGIN_HEADERS, Location: location });
   cookies.forEach((c) => headers.append('Set-Cookie', c));
-  return new Response(null, { status: 302, headers });
+  return new Response(null, { status, headers });
 }
 
-const escapeHtml = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-function failure(status, message, retryPath, nonceName) {
+const UNFRAMEABLE = {
+  'X-Frame-Options': 'DENY',
+  'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+};
+
+/**
+ * A failure page. `retryHost` makes the retry link absolute, for pages the login host renders.
+ */
+function failure(status, message, { retryHost, retryPath, nonceName } = {}) {
+  const origin = retryHost ? `https://${retryHost}` : '';
   const retry = retryPath
-    ? `<p><a href="${escapeHtml(`${LOGIN_PATH}?path=${encodeURIComponent(retryPath)}`)}">Try signing in again</a></p>`
+    ? `<p><a href="${escapeHtml(`${origin}${LOGIN_PATH}?path=${encodeURIComponent(retryPath)}`)}">Try signing in again</a></p>`
     : '';
   const body = `<html><body><h1>${status}: Sign in failed</h1><p>${escapeHtml(message)}</p>${retry}</body></html>`;
   const headers = new Headers({ ...LOGIN_HEADERS, 'Content-Type': 'text/html' });
@@ -93,19 +103,80 @@ export function loginPrompt(url, env) {
 }
 
 /**
- * GET site/.login?path=/x — starts the IMS authorization code flow.
+ * GET site/.login?path=/x — sends the browser to the login host, where the login runs.
  */
-export async function startLogin({ req, env }) {
+export function startLogin({ req, env }) {
   const url = new URL(req.url);
   if (!isLoginSiteHost(url.hostname, env.LOGIN_SITE_SUFFIX)) {
     return new Response(null, { status: 404 });
   }
 
+  const to = new URL(`https://${env.LOGIN_HOST}${LOGIN_PATH}`);
+  to.search = new URLSearchParams({
+    h: url.hostname,
+    path: safePath(url.searchParams.get('path')),
+  }).toString();
+  return redirect(to.toString());
+}
+
+/**
+ * GET login-host/.login?h=site&path=/x — asks the user to confirm which site they sign in to, so
+ * another site cannot sign them in to it unseen.
+ */
+export function confirmLogin({ req, env }) {
+  const { searchParams } = new URL(req.url);
+  const host = searchParams.get('h');
+  if (!isLoginSiteHost(host, env.LOGIN_SITE_SUFFIX)) {
+    return failure(400, 'This sign in link is not valid.');
+  }
+  const path = safePath(searchParams.get('path'));
+
+  const site = escapeHtml(host);
+  const body = `<html><head><title>Sign in</title></head><body><h1>Sign in to ${site}?</h1>`
+    + `<p>You are signing in to <b>${site}</b> with your Adobe account. Pages on that site can then read and change its content as you.</p>`
+    + `<form method="POST" action="${LOGIN_PATH}"><input type="hidden" name="h" value="${site}">`
+    + `<input type="hidden" name="path" value="${escapeHtml(path)}"><button type="submit">Continue</button></form>`
+    + `<p><a href="https://${site}/">Cancel</a></p></body></html>`;
+  return new Response(body, {
+    status: 200,
+    headers: { ...LOGIN_HEADERS, ...UNFRAMEABLE, 'Content-Type': 'text/html' },
+  });
+}
+
+async function formOf(req) {
+  try {
+    return await req.formData();
+  } catch {
+    return new FormData();
+  }
+}
+
+const formString = (form, name) => {
+  const value = form.get(name);
+  return typeof value === 'string' ? value : null;
+};
+
+/**
+ * POST login-host/.login — the confirm click. Binds the login to this browser with a nonce
+ * cookie on the login host and starts the IMS authorization code flow.
+ */
+export async function beginLogin({ req, env }) {
+  const fetchSite = (req.headers.get('Sec-Fetch-Site') || '').toLowerCase();
+  if (fetchSite !== 'same-origin' || req.headers.get('Origin') !== `https://${env.LOGIN_HOST}`) {
+    return failure(403, 'Sign in has to be confirmed on the sign in page.');
+  }
+
+  const form = await formOf(req);
+  const host = formString(form, 'h');
+  if (!isLoginSiteHost(host, env.LOGIN_SITE_SUFFIX)) {
+    return failure(400, 'This sign in link is not valid.');
+  }
+
   const nonce = crypto.randomUUID();
   const nonceHash = await hashNonce(nonce);
   const state = await signState(env.LOGIN_STATE_SIGN_SECRET, {
-    h: url.hostname,
-    p: safePath(url.searchParams.get('path')),
+    h: host,
+    p: safePath(formString(form, 'path')),
     n: nonceHash,
     e: Date.now() + STATE_TTL_SECONDS * 1000,
   });
@@ -123,7 +194,7 @@ export async function startLogin({ req, env }) {
   }).toString();
 
   const cookie = nonceCookie(nonceCookieName(nonceHash), nonce, STATE_TTL_SECONDS);
-  return redirect(authorize.toString(), [cookie]);
+  return redirect(authorize.toString(), [cookie], 303);
 }
 
 /**
@@ -183,25 +254,25 @@ export async function siteAck({ req, env, daCtx }) {
   const { searchParams } = url;
   const payload = await verifyState(env.LOGIN_STATE_SIGN_SECRET, searchParams.get('state'));
   if (!payload || payload.h !== url.hostname) {
-    return failure(400, 'The sign in request was not valid or has expired.', '/');
+    return failure(400, 'The sign in request was not valid or has expired.', { retryPath: '/' });
   }
   const path = safePath(payload.p);
 
   const nonceName = nonceCookieName(payload.n);
   const nonce = readCookie(req, nonceName);
   if (!nonce || await hashNonce(nonce) !== payload.n) {
-    return failure(403, 'This sign in was not started in this browser.', path, nonceName);
+    return failure(403, 'This sign in was not started in this browser.', { retryPath: path, nonceName });
   }
 
   if (searchParams.get('error')) {
-    return failure(403, 'Adobe sign in did not complete.', path, nonceName);
+    return failure(403, 'Adobe sign in did not complete.', { retryPath: path, nonceName });
   }
   const code = searchParams.get('code');
-  if (!code) return failure(400, 'The sign in response carried no code.', path, nonceName);
+  if (!code) return failure(400, 'The sign in response carried no code.', { retryPath: path, nonceName });
 
   const verifier = await pkceVerifier(env.LOGIN_STATE_SIGN_SECRET, nonce);
   const tokens = await exchangeCode(env, code, verifier);
-  if (!tokens) return failure(502, 'The sign in could not be completed with Adobe.', path, nonceName);
+  if (!tokens) return failure(502, 'The sign in could not be completed with Adobe.', { retryPath: path, nonceName });
 
   const accessToken = String(tokens.access_token).replace(/[^a-zA-Z0-9\-_.=]/g, '');
   const cookies = [

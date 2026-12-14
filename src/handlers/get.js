@@ -14,7 +14,8 @@ import { handleAEMProxyRequest } from '../routes/aem-proxy.js';
 import { getCookie } from '../routes/cookie.js';
 import { daSourceGet } from '../routes/da-admin.js';
 import {
-  LOGIN_ACK_PATH, LOGIN_PATH, LOGOUT_PATH, isLoginEnabled, logout, relayAck, siteAck, startLogin,
+  LOGIN_ACK_PATH, LOGIN_PATH, LOGOUT_PATH, confirmLogin, isLoginEnabled, logout, relayAck, siteAck,
+  startLogin,
 } from '../routes/login.js';
 import { isSheetQuery } from '../utils/sheet.js';
 import { UpstreamError } from '../utils/upstream.js';
@@ -25,7 +26,9 @@ export default async function getHandler({ req, env, daCtx }) {
 
   // the login host has no ref--site--org, so it is answered before the site check
   if (loginEnabled && new URL(req.url).hostname === env.LOGIN_HOST) {
-    return path === LOGIN_ACK_PATH ? relayAck({ req, env }) : get404();
+    if (path === LOGIN_PATH) return confirmLogin({ req, env });
+    if (path === LOGIN_ACK_PATH) return relayAck({ req, env });
+    return get404();
   }
 
   if (!daCtx.site) return get404();
