@@ -102,6 +102,7 @@ describe('GET handler', () => {
       IMS_HOST: 'https://ims.example',
       IMS_CLIENT_ID: 'darkalley',
       IMS_CLIENT_SECRET: 'shh',
+      LOGIN_STATE_SIGN_SECRET: 'secret',
       LOGIN_HOST: 'login.preview.da.live',
       LOGIN_SITE_SUFFIX: '.preview.da.live',
     };
@@ -166,6 +167,11 @@ describe('GET handler', () => {
     it('signs out on a site', async () => {
       await get('https://main--site--org.preview.da.live/.logout?path=/x');
       assert.strictEqual(called, 'logout');
+    });
+
+    it('leaves /.login to the site when the state signing secret is not set', async () => {
+      await get('https://main--site--org.preview.da.live/.login', { ...env, LOGIN_STATE_SIGN_SECRET: undefined });
+      assert.strictEqual(called, 'daSourceGet');
     });
 
     it('leaves /.logout to the site when login is not configured', async () => {

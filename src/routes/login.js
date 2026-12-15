@@ -99,7 +99,7 @@ function readCookie(req, name) {
  */
 export function isLoginEnabled(env) {
   return Boolean(env.LOGIN_HOST && env.LOGIN_SITE_SUFFIX && env.IMS_HOST
-    && env.IMS_CLIENT_ID && env.IMS_CLIENT_SECRET);
+    && env.IMS_CLIENT_ID && env.IMS_CLIENT_SECRET && env.LOGIN_STATE_SIGN_SECRET);
 }
 
 /**
