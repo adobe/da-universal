@@ -48,6 +48,7 @@ describe('POST handler', () => {
     const env = {
       IMS_HOST: 'https://ims.example',
       IMS_CLIENT_ID: 'darkalley',
+      IMS_CLIENT_SECRET: 'shh',
       LOGIN_HOST: 'login.preview.da.live',
       LOGIN_SITE_SUFFIX: '.preview.da.live',
     };

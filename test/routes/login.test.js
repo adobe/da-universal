@@ -24,6 +24,7 @@ const LOGIN = 'login.preview.da.live';
 const env = {
   IMS_HOST: 'https://ims.example',
   IMS_CLIENT_ID: 'darkalley',
+  IMS_CLIENT_SECRET: 'shh',
   IMS_SCOPE: 'AdobeID,openid',
   LOGIN_HOST: LOGIN,
   LOGIN_SITE_SUFFIX: '.preview.da.live',
@@ -323,20 +324,11 @@ describe('login', () => {
       assert.strictEqual(body.get('code'), 'thecode');
       assert.strictEqual(body.get('client_id'), 'darkalley');
       assert.strictEqual(body.get('redirect_uri'), `https://${LOGIN}/.login/ack`);
-      assert.strictEqual(body.get('client_secret'), null);
+      assert.strictEqual(body.get('client_secret'), 'shh');
       assert.strictEqual(
         await pkceChallenge(body.get('code_verifier')),
         authorize.searchParams.get('code_challenge'),
       );
-    });
-
-    it('sends the client secret when one is configured', async () => {
-      stubFetch([['https://ims.example/', imsTokens]]);
-      const { nonce, state } = await start();
-
-      await relay({ state, cookies: await nonceCookieOf(nonce), e: { ...env, IMS_CLIENT_SECRET: 'shh' } });
-
-      assert.strictEqual(new URLSearchParams(calls[0].init.body.toString()).get('client_secret'), 'shh');
     });
 
     it('answers with a page that posts the token to the site and carries it in no URL', async () => {

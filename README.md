@@ -98,8 +98,9 @@ when it would authenticate with the auth cookie and accepted with an `Authorizat
 Requests proxied to aem.page carry no cookies, only the site token as `Authorization`.
 
 Configuration: `IMS_HOST`, `IMS_CLIENT_ID`, `IMS_SCOPE`, `LOGIN_HOST` and `LOGIN_SITE_SUFFIX` vars, plus the
-`LOGIN_STATE_SIGN_SECRET` secret, set separately for each environment. `IMS_CLIENT_SECRET` is optional and is
-sent only when set. Without these vars the `/.login` routes are off, which is the case in dev.
+`LOGIN_STATE_SIGN_SECRET` and `IMS_CLIENT_SECRET` secrets, set separately for each environment. The client secret
+is always sent with the code exchange; `IMS_CLIENT_ID` does not work without it. Without these vars and
+secrets the `/.login` routes are off, which is the case in dev.
 
 | Env | Sites | Login host | IMS |
 |-----|-------|-------|-----|

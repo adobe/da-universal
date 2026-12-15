@@ -98,7 +98,8 @@ function readCookie(req, name) {
  * Whether login is configured for this environment.
  */
 export function isLoginEnabled(env) {
-  return Boolean(env.LOGIN_HOST && env.LOGIN_SITE_SUFFIX && env.IMS_HOST && env.IMS_CLIENT_ID);
+  return Boolean(env.LOGIN_HOST && env.LOGIN_SITE_SUFFIX && env.IMS_HOST
+    && env.IMS_CLIENT_ID && env.IMS_CLIENT_SECRET);
 }
 
 /**
@@ -226,9 +227,9 @@ async function exchangeCode(env, code, verifier) {
     client_id: env.IMS_CLIENT_ID,
     code,
     code_verifier: verifier,
+    client_secret: env.IMS_CLIENT_SECRET,
     redirect_uri: `https://${env.LOGIN_HOST}${LOGIN_ACK_PATH}`,
   });
-  if (env.IMS_CLIENT_SECRET) body.set('client_secret', env.IMS_CLIENT_SECRET);
 
   try {
     const resp = await fetch(new URL('/ims/token/v3', env.IMS_HOST), {
