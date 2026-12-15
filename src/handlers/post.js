@@ -17,9 +17,7 @@ import {
 import { isTrustedOrigin } from '../utils/constants.js';
 
 /**
- * Every preview site shares the registrable domain, so SameSite lets a page on another site
- * post here with this site's auth cookie. A write is taken only from this exact origin or a
- * trusted editor; without an Origin, only when it carries its own Authorization.
+ * Only trusted origins are allowed to make POST requests.
  */
 function isAllowedWriteOrigin(req, daCtx) {
   const origin = req.headers.get('Origin');
