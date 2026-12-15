@@ -332,6 +332,13 @@ describe('DA context', () => {
       assert.strictEqual(withCookie('__Host-auth_token=mine').authToken, 'Bearer mine');
       assert.strictEqual(withCookie('x__Host-auth_token=other').authToken, undefined);
     });
+
+    it('should not read a cookie whose name starts with a space other than SP or HTAB', () => {
+      assert.strictEqual(withCookie('a=1;\u00a0__Host-auth_token=evil').authToken, undefined);
+      assert.strictEqual(withCookie('__Host-auth_token=mine;\u00a0__Host-auth_token=evil').authToken, 'Bearer mine');
+      assert.strictEqual(withCookie('a=1;\v__Host-auth_token=evil').authToken, undefined);
+      assert.strictEqual(withCookie('a=1;\t__Host-auth_token=mine').authToken, 'Bearer mine');
+    });
   });
 
   describe('ue-service query parameter', () => {

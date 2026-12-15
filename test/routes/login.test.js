@@ -159,9 +159,11 @@ describe('login', () => {
       assert.ok(!csp.includes('form-action'), csp);
     });
 
-    it('offers a plain Continue without JS', async () => {
+    // a sandboxed frame without scripts would render <noscript> and skip the delay
+    it('offers no Continue that works without the script', async () => {
       const body = await (await confirm(`h=${SITE}`)).text();
-      assert.ok(body.includes('<noscript><button type="submit">Continue</button></noscript></form>'), body);
+      assert.ok(!body.includes('<noscript>'), body);
+      assert.strictEqual(body.split('<button').length, 2, body);
     });
 
     it('uses a new script nonce for every page', async () => {
@@ -344,7 +346,7 @@ describe('login', () => {
       assert.strictEqual(action, `https://${SITE}/.login/ack`);
       assert.deepStrictEqual(fields, { token: 'a.b.c', path: '/docs/page?x=1' });
       assert.ok(html.includes('document.forms[0].submit()'));
-      assert.ok(html.includes('<noscript>'));
+      assert.ok(!html.includes('<noscript>'), html);
     });
 
     it('keeps the Origin header on the post and cannot be framed', async () => {

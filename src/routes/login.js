@@ -143,13 +143,11 @@ export function confirmLogin({ req, env }) {
 
   const site = escapeHtml(host);
   const nonce = crypto.randomUUID();
-  // without JS the script cannot enable the hidden button, so <noscript> offers a plain one
   const body = `<html><head><title>Sign in</title></head><body><h1>Sign in to ${site}?</h1>`
     + `<p>You are signing in to <b>${site}</b> with your Adobe account. Pages on that site can then read and change its content as you.</p>`
     + `<form method="POST" action="${LOGIN_PATH}"><input type="hidden" name="h" value="${site}">`
     + `<input type="hidden" name="path" value="${escapeHtml(path)}">`
-    + '<button id="continue" type="submit" disabled hidden>Continue</button>'
-    + '<noscript><button type="submit">Continue</button></noscript></form>'
+    + '<button id="continue" type="submit" disabled hidden>Continue</button></form>'
     + `<p><a href="https://${site}/">Cancel</a></p>${consentScript(nonce)}</body></html>`;
   return new Response(body, {
     status: 200,
@@ -263,7 +261,6 @@ function handoffPage(host, path, token, cookies) {
     + `<form method="POST" action="${escapeHtml(`https://${host}${LOGIN_ACK_PATH}`)}">`
     + `<input type="hidden" name="token" value="${escapeHtml(token)}">`
     + `<input type="hidden" name="path" value="${escapeHtml(path)}">`
-    + `<noscript><p>Signing in to ${escapeHtml(host)}.</p><button type="submit">Continue</button></noscript>`
     + `</form><script nonce="${nonce}">document.forms[0].submit();</script></body></html>`;
   const headers = new Headers({
     'Cache-Control': 'no-store',
