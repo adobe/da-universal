@@ -76,9 +76,14 @@ describe('worker fetch handler', () => {
       },
     });
 
-    ['main', 'edit-frame', 'edit-tools'].forEach((branch) => {
-      it(`allows credentialed cookie authentication from the ${branch} branch`, async () => {
-        const origin = `https://${branch}.d2izcoqra2ta4u.amplifyapp.com`;
+    [
+      'https://main-ew.d2izcoqra2ta4u.amplifyapp.com',
+      'https://edit-frame.d2izcoqra2ta4u.amplifyapp.com',
+      'https://edit-tools.d2izcoqra2ta4u.amplifyapp.com',
+      'https://main-ew.d2ue5tepvls5lx.amplifyapp.com',
+      'https://aem.adobe.com',
+    ].forEach((origin) => {
+      it(`allows credentialed cookie authentication from ${origin}`, async () => {
         const env = { AEM_API: 'https://api.aem.live' };
         const preflight = await actualWorker.fetch(cookieRequest(origin, 'OPTIONS'), env);
         const cookie = await actualWorker.fetch(cookieRequest(origin, 'GET'), env);
@@ -99,6 +104,9 @@ describe('worker fetch handler', () => {
       'https://edit-frame.otherapp.amplifyapp.com',
       'https://edit-frame.d2izcoqra2ta4u.amplifyapp.com.evil.example',
       'https://edit-frame.evil.d2izcoqra2ta4u.amplifyapp.com',
+      'https://main-ew.d2ue5tepvls5lx.amplifyapp.com.evil.example',
+      'http://aem.adobe.com',
+      'https://aem.adobe.com.evil.example',
     ].forEach((origin) => {
       it(`refuses cookie authentication from ${origin}`, async () => {
         const responses = await Promise.all(['OPTIONS', 'GET'].map((method) => actualWorker.fetch(cookieRequest(origin, method), {})));
