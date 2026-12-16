@@ -395,6 +395,17 @@ describe('login', () => {
       assert.strictEqual(calls.length, 0);
     });
 
+    // only spaces and tabs may precede a cookie name; the browser keeps "\u00a0name" distinct
+    it('does not read a nonce cookie whose name follows a no-break space', async () => {
+      stubFetch([]);
+      const { state, nonce } = await start();
+
+      const res = await relay({ state, cookies: `other=1;\u00a0${await nonceCookieOf(nonce)}` });
+
+      assert.strictEqual(res.status, 403);
+      assert.strictEqual(calls.length, 0);
+    });
+
     it('lets two tabs sign in at the same time', async () => {
       stubFetch([['https://ims.example/', imsTokens]]);
       const first = await start('/first');

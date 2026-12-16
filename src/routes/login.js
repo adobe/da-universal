@@ -19,6 +19,7 @@ import {
 import {
   AUTH_COOKIE, LEGACY_AUTH_COOKIE, LEGACY_SITE_COOKIE, SITE_COOKIE,
 } from '../utils/constants.js';
+import { getLastCookie } from '../utils/cookies.js';
 
 export const LOGIN_PATH = '/.login';
 export const LOGIN_ACK_PATH = '/.login/ack';
@@ -86,12 +87,6 @@ function confirmLogout(path) {
       'Content-Security-Policy': "frame-ancestors 'none'",
     },
   });
-}
-
-function readCookie(req, name) {
-  const cookies = req.headers.get('Cookie') || '';
-  const match = cookies.match(new RegExp(`(?:^|;\\s*)${name}=([^;]*)`));
-  return match ? match[1] : undefined;
 }
 
 /**
@@ -288,7 +283,7 @@ export async function relayAck({ req, env }) {
 
   // a login started by anyone else, even one who holds its state, has no nonce in this browser
   const nonceName = nonceCookieName(payload.n);
-  const nonce = readCookie(req, nonceName);
+  const nonce = getLastCookie(req, nonceName);
   if (!nonce || await hashNonce(nonce) !== payload.n) {
     return failure(403, 'This sign in was not started in this browser.', { ...retry, nonceName });
   }

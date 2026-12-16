@@ -12,6 +12,7 @@
 import {
   AUTH_COOKIE, LEGACY_AUTH_COOKIE, LEGACY_SITE_COOKIE, SITE_COOKIE,
 } from './constants.js';
+import { getLastCookie } from './cookies.js';
 
 function getRefSiteOrgPath(hostname, pathname) {
   if (hostname === 'localhost') {
@@ -41,25 +42,6 @@ function getRefSiteOrgPath(hostname, pathname) {
   return {
     ref: undefined, site: undefined, org: undefined, path: pathname, orgSiteInPath: false,
   };
-}
-
-/**
- * The value of the last cookie with this name. A site can hold both the partitioned cookie
- * gimme_cookie sets and the one /.login sets; the browser sends the newer one last.
- * Names compare exactly, after skipping only spaces and tabs: a cookie named
- * "\u00a0__Host-auth_token" is not `__Host-auth_token`, and the browser does not treat it as one.
- */
-function getLastCookie(req, name) {
-  let value;
-  (req.headers.get('Cookie') || '').split(';').forEach((pair) => {
-    let start = 0;
-    while (pair[start] === ' ' || pair[start] === '\t') start += 1;
-    const eq = pair.indexOf('=', start);
-    if (eq !== -1 && pair.slice(start, eq) === name && eq + 1 < pair.length) {
-      value = pair.slice(eq + 1);
-    }
-  });
-  return value;
 }
 
 function getAuthToken(req) {
