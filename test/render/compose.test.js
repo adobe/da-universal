@@ -133,4 +133,29 @@ describe('render compose', () => {
     assert.strictEqual(select('head script', tree).properties.nonce, nonce);
     assert.strictEqual(select('body script', tree).properties.nonce, 'aem');
   });
+
+  it('lets non-empty page metadata win over bulk metadata, like the html pipeline', async () => {
+    const { Modifiers } = await import('../../src/render/metadata.js');
+    const bulk = Modifiers.fromModifierSheet([{
+      URL: '**/**', nav: '/fragments/nav', footer: '/fragments/footer', template: 'blog',
+    }]);
+    const { composeHtml: compose } = await esmock('../../src/render/compose.js', {
+      '../../src/render/metadata.js': {
+        fetchBulkMetadata: async () => bulk,
+      },
+    });
+    const body = '<main><div><div class="metadata">'
+      + '<div><div>Nav</div><div>/drafts/nav</div></div>'
+      + '<div><div>Footer</div><div>/drafts/footer</div></div>'
+      + '<div><div>Template</div><div></div></div>'
+      + '</div></div></main>';
+
+    const tree = await compose(daCtx, aemCtx, body, headHtml);
+    const meta = (name) => selectAll(`head meta[name="${name}"]`, tree)
+      .map((node) => node.properties.content);
+
+    assert.deepStrictEqual(meta('nav'), ['/drafts/nav']);
+    assert.deepStrictEqual(meta('footer'), ['/drafts/footer']);
+    assert.deepStrictEqual(meta('template'), ['blog']);
+  });
 });

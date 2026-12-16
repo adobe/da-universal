@@ -126,8 +126,8 @@ export async function composeHtml(daCtx, aemCtx, bodyHtmlStr, headHtmlStr) {
   const bulkMetadata = await withUpstream(PREVIEW_HOST, () => fetchBulkMetadata(aemCtx));
   const localMetaData = extractLocalMetadata(bodyTree);
   const mergedMetaData = {
-    ...localMetaData,
     ...bulkMetadata.getModifiers(daCtx.path),
+    ...localMetaData,
   };
   injectMetadata(mergedMetaData, headNode);
 
