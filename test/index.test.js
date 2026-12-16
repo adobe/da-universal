@@ -13,6 +13,7 @@
 /* eslint-env mocha */
 import assert from 'assert';
 import esmock from 'esmock';
+import actualWorker from '../src/index.js';
 
 // everything but the POST handler, so a write can be driven through the real route
 const READ_HANDLER_MOCKS = {
@@ -47,6 +48,80 @@ const throwingWorker = async (handler) => (await esmock('../src/index.js', {
 })).default;
 
 describe('worker fetch handler', () => {
+  describe('North Star preview cookie authentication', () => {
+    let originalFetch;
+    let exchanges;
+
+    beforeEach(() => {
+      originalFetch = globalThis.fetch;
+      exchanges = 0;
+      globalThis.fetch = async () => {
+        exchanges += 1;
+        return Response.json({});
+      };
+    });
+
+    afterEach(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    const cookieRequest = (origin, method) => new Request('https://main--site--org.preview.da.live/gimme_cookie', {
+      method,
+      headers: {
+        Origin: origin,
+        ...(method === 'OPTIONS' ? {
+          'Access-Control-Request-Method': 'GET',
+          'Access-Control-Request-Headers': 'authorization',
+        } : { Authorization: 'Bearer test-token' }),
+      },
+    });
+
+    [
+      'https://main-ew.d2izcoqra2ta4u.amplifyapp.com',
+      'https://edit-frame.d2izcoqra2ta4u.amplifyapp.com',
+      'https://edit-tools.d2izcoqra2ta4u.amplifyapp.com',
+      'https://main-ew.d2ue5tepvls5lx.amplifyapp.com',
+      'https://aem.adobe.com',
+    ].forEach((origin) => {
+      it(`allows credentialed cookie authentication from ${origin}`, async () => {
+        const env = { AEM_API: 'https://api.aem.live' };
+        const preflight = await actualWorker.fetch(cookieRequest(origin, 'OPTIONS'), env);
+        const cookie = await actualWorker.fetch(cookieRequest(origin, 'GET'), env);
+
+        assert.strictEqual(preflight.status, 204);
+        assert.strictEqual(cookie.status, 200);
+        for (const res of [preflight, cookie]) {
+          assert.strictEqual(res.headers.get('Access-Control-Allow-Origin'), origin);
+          assert.strictEqual(res.headers.get('Access-Control-Allow-Credentials'), 'true');
+        }
+        assert.match(cookie.headers.get('Set-Cookie'), /^auth_token=test-token;/);
+        assert.strictEqual(exchanges, 1);
+      });
+    });
+
+    [
+      'http://edit-frame.d2izcoqra2ta4u.amplifyapp.com',
+      'https://edit-frame.otherapp.amplifyapp.com',
+      'https://edit-frame.d2izcoqra2ta4u.amplifyapp.com.evil.example',
+      'https://edit-frame.evil.d2izcoqra2ta4u.amplifyapp.com',
+      'https://main-ew.d2ue5tepvls5lx.amplifyapp.com.evil.example',
+      'http://aem.adobe.com',
+      'https://aem.adobe.com.evil.example',
+    ].forEach((origin) => {
+      it(`refuses cookie authentication from ${origin}`, async () => {
+        const responses = await Promise.all(['OPTIONS', 'GET'].map((method) => actualWorker.fetch(cookieRequest(origin, method), {})));
+
+        for (const res of responses) {
+          assert.strictEqual(res.status, 403);
+          assert.strictEqual(res.headers.get('Access-Control-Allow-Origin'), '*');
+          assert.strictEqual(res.headers.get('Access-Control-Allow-Credentials'), null);
+          assert.strictEqual(res.headers.get('Set-Cookie'), null);
+        }
+        assert.strictEqual(exchanges, 0);
+      });
+    });
+  });
+
   describe('when a handler throws', () => {
     // a throw used to reject worker.fetch, and the runtime answered a bare 500 with no CORS on it,
     // which the editor cannot read at all
