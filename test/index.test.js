@@ -94,7 +94,7 @@ describe('worker fetch handler', () => {
           assert.strictEqual(res.headers.get('Access-Control-Allow-Origin'), origin);
           assert.strictEqual(res.headers.get('Access-Control-Allow-Credentials'), 'true');
         }
-        assert.match(cookie.headers.get('Set-Cookie'), /^auth_token=test-token;/);
+        assert.match(cookie.headers.get('Set-Cookie'), /^__Host-auth_token=test-token;/);
         assert.strictEqual(exchanges, 1);
       });
     });
