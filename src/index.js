@@ -66,7 +66,9 @@ export default {
 
     const daCtx = getDaCtx(req);
 
-    // a setting that is there but not used would otherwise leave the creator off without a word
+    // when CREATOR_LLM is set and it or the secret is not usable (a missing secret too), or the
+    // sites setting is not a string or has an unusable entry, one line names the setting and the
+    // reason, not its value, for each request that reaches this point
     const { sites, setting, unusable } = readCreatorSetting(env);
     if (unusable) {
       let effect = 'it is not used by the creator';

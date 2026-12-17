@@ -70,8 +70,8 @@ const MB = 1024 * 1024;
 /**
  * A body that hands out one chunk of `chunk` bytes each time it is read, and only then, and
  * records how often it was read and whether the reading was stopped. With `chunks` it ends after
- * that many; without, it would never end, so it errors far past the limit: a forward that does
- * not stop reading fails there rather than hanging. `stalls` hands out nothing at all.
+ * that many; without, it hands out chunks up to twice the limit and errors on the next read.
+ * `stalls` hands out nothing at all.
  */
 const streamedBody = ({ chunk = MB, chunks, stalls = false } = {}) => {
   const record = { reads: 0, cancelled: false };
@@ -143,8 +143,7 @@ const largeAllocations = async (fn) => {
   }
 };
 
-// every answer of the forward, a refusal too, is neither kept by a cache, nor read as another
-// type than it says, nor run as a page, nor handed to a page of another origin
+// the headers on every answer of the forward, a refusal too
 const ANSWER_HEADERS = {
   'cache-control': 'no-store',
   'content-security-policy': 'sandbox',
@@ -193,15 +192,16 @@ describe('the creator forward', () => {
       '/.creator%2Fllm/x',
     ];
 
-    // the store reads a path decoded, lower-cased and without empty segments, so
-    // these reach the same documents
+    // each is under /.creator/ once decoded, lower-cased and without empty segments, as the
+    // store reads a path
     creatorPaths.forEach((path) => {
       it(`claims ${path} with the setting`, () => {
         assert.strictEqual(owns(on, path), true);
       });
     });
 
-    // a path that does not decode is not the creator's
+    // none of these is under /.creator/ once decoded, lower-cased and without empty segments;
+    // `/.creator/%zz` does not decode
     ['/', '/.creator', '/creator/llm/x', '/products/.creator/llm/x', '/x/.creator/y', '/.creatorx/y', '/.creatorx/llm', '/.CREATORX/llm', '/.creator.html', '/.%63reatorx/llm', '/.%2563reator/x', '/.creator/%zz'].forEach((path) => {
       it(`leaves ${path} to the other rules`, () => {
         assert.strictEqual(owns(on, path), false);
@@ -246,9 +246,9 @@ describe('the creator forward', () => {
     });
   });
 
-  // the gate keeps the forward from being entered without a usable setting; if it ever is, it
-  // still asks nothing
-  describe('if it is reached without a usable setting', () => {
+  // handleCreatorRequest called directly, without isCreatorRequest before it: while the creator
+  // is off for the site it answers 404 and asks the service nothing
+  describe('called directly while the creator is off for the site', () => {
     [
       {},
       { CREATOR_LLM: '' },
@@ -324,7 +324,7 @@ describe('the creator forward', () => {
     });
   });
 
-  describe('a request that says it comes from another origin', () => {
+  describe('a request whose sec-fetch-site is not same-origin, or, without it, whose origin is not its own', () => {
     [
       ['sec-fetch-site: cross-site', { 'sec-fetch-site': 'cross-site', origin: 'https://other.example' }],
       ['sec-fetch-site: same-site', { 'sec-fetch-site': 'same-site', origin: 'https://da.live' }],
@@ -347,7 +347,7 @@ describe('the creator forward', () => {
     });
   });
 
-  // the answer would be shown as a document of the preview's origin, with the author's cookie sent
+  // a navigation and these destinations are refused whatever sec-fetch-site says
   describe('a request for a page, a frame or an embedded document', () => {
     [
       ['sec-fetch-mode: navigate', { 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'navigate' }],
@@ -376,7 +376,7 @@ describe('the creator forward', () => {
       assert.strictEqual(fetched.length, 0);
     });
 
-    // a client that is no browser and has no token is told to sign in, not that it is a browser
+    // with no token and none of the fetch metadata headers, the answer is the 401 asking to sign in
     it('is refused with 401 when it carries neither header either', async () => {
       const { res, fetched } = await forward('/.creator/llm/api/x', { headers: {} });
 
@@ -386,8 +386,7 @@ describe('the creator forward', () => {
     });
   });
 
-  // the browser adds the cookie to a link or an image of another site too, and a browser that
-  // sends no fetch metadata sends no origin with those either
+  // a token from a cookie needs sec-fetch-site: same-origin; an origin header alone is not enough
   describe('a request whose token comes from the __Host-auth_token cookie', () => {
     [
       ['neither header', {}],
@@ -593,7 +592,7 @@ describe('the creator forward', () => {
     });
   });
 
-  describe('an address that tries to leave the service', () => {
+  describe('a path after /.creator/llm/ that the forward refuses', () => {
     [
       '/.creator/llm//other.host/x',
       '/.creator/llm/%5cother.host/x',
@@ -604,7 +603,7 @@ describe('the creator forward', () => {
       '/.creator/llm/api/.%2e%2f.%2e%2fadmin',
       '/.creator/llm/%zz',
       '/.creator/llm/api/x%',
-      // a service that decodes once more would read these as another host or a step up
+      // percent-encoded slashes, dots and percent signs
       '/.creator/llm/%2F%2Fother.example/x',
       '/.creator/llm/%2Fother.example/x',
       '/.creator/llm/api/%2fx',
@@ -612,7 +611,7 @@ describe('the creator forward', () => {
       '/.creator/llm/%252E%252E%252Fadmin',
       '/.creator/llm/api/100%25',
       '/.creator/llm/api/x%2e',
-      // a path parameter, which some servers drop, so ..; is read as ..
+      // the forward refuses `;` in a segment, written or percent-encoded
       '/.creator/llm/..;/x',
       '/.creator/llm/a;b',
       '/.creator/llm/..%3b/x',
@@ -653,7 +652,7 @@ describe('the creator forward', () => {
       '/.creator/llm/./x',
       '/.creator/llm/.\t./x',
     ].forEach((path) => {
-      it(`refuses a path ${JSON.stringify(path)} that would leave the setting's path with 400`, async () => {
+      it(`refuses the path ${JSON.stringify(path)}, set directly, with 400`, async () => {
         const { res, fetched } = await forward('/.creator/llm/x', {
           env: { CREATOR_LLM: `${SERVICE}/v1`, CREATOR_LLM_SECRET: SECRET, CREATOR_SITES: '*' },
           daCtx: { path },
@@ -710,7 +709,7 @@ describe('the creator forward', () => {
       assert.strictEqual(fetched.length, 0);
     });
 
-    it('stops reading a body without content-length that would never end once it is over 4 MB', async () => {
+    it('stops reading a body without content-length once it is over 4 MB, and cancels it', async () => {
       const { stream, record } = streamedBody();
       const { res, fetched } = await forward('/.creator/llm/api/x', { method: 'POST', headers: OCTETS, body: stream });
 
@@ -842,7 +841,7 @@ describe('the creator forward', () => {
     });
   });
 
-  describe('a request from the page itself', () => {
+  describe('a request with sec-fetch-site: same-origin, or without it and with no other origin', () => {
     [
       ['sec-fetch-site: same-origin', { 'sec-fetch-site': 'same-origin', origin: PAGE }],
       ['our own origin and no sec-fetch-site', { origin: PAGE }],
@@ -919,9 +918,7 @@ describe('the creator forward', () => {
       assert.strictEqual(fetched[0].init.redirect, 'manual');
     });
 
-    // the runtime's cache would otherwise keep a cacheable answer under its address alone. A
-    // negative time for every status keeps it from caching at all; cacheTtl, even 0, makes it
-    // cache whatever the answer's headers say
+    // cf.cacheTtlByStatus gives every status a negative time
     ['GET', 'POST'].forEach((method) => {
       it(`asks the runtime not to cache a ${method}`, async () => {
         const { fetched } = await forward('/.creator/llm/api/x', { method, body: method === 'POST' ? '{}' : undefined });
@@ -1040,7 +1037,7 @@ describe('the creator forward', () => {
       assert.ok(!JSON.stringify(Object.fromEntries(res.headers)).includes(SECRET));
     });
 
-    it('is not kept by a cache when the service sends no cache-control', async () => {
+    it('carries cache-control: no-store when the service sends no cache-control', async () => {
       const { res } = await forward('/.creator/llm/overlay.js', {
         service: () => new Response('/* overlay */', { headers: { 'content-type': 'text/javascript' } }),
       });

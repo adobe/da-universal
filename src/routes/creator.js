@@ -27,25 +27,23 @@ const ALLOW = 'GET, POST';
 const REQUEST_HEADERS = ['accept', 'content-type', 'x-sl-confirmed'];
 // the only header of the service's answer that is passed back
 const RESPONSE_HEADER = 'content-type';
-// on every answer of the forward. They do nothing to a script, a JSON answer or an event stream
-// the page asked for; they keep an answer from being kept by a shared cache under its address
-// alone, from being sniffed into another type, from running as a page of the preview's origin,
-// and from being read by a page of another origin in a browser that sends no fetch metadata
+// on every answer of the forward, a refusal too: `cache-control: no-store`,
+// `x-content-type-options: nosniff`, `content-security-policy: sandbox` and
+// `cross-origin-resource-policy: same-origin`
 const ANSWER_HEADERS = {
   'cache-control': 'no-store',
   'x-content-type-options': 'nosniff',
   'content-security-policy': 'sandbox',
   'cross-origin-resource-policy': 'same-origin',
 };
-// what a browser loads as a document, which would show the answer with the preview's rights
+// the sec-fetch-dest values of a document, a frame or an embedded object, which are refused
 const DOCUMENT_DESTINATIONS = ['document', 'iframe', 'frame', 'embed', 'object'];
 
 /**
  * Whether the creator answers this request. Only when the settings enable the request's site;
- * then every path under /.creator/ is its own as the store reads it, with its escapes decoded,
- * lower-cased and without empty segments, since `/.CREATOR/x`, `//.creator/x` or `/.%63reator/x`
- * would reach the same document. A path that does not decode is not its own. Otherwise no request
- * is the creator's.
+ * then every path that is under /.creator/ as the store reads it, with its escapes decoded,
+ * lower-cased and without empty segments, is its own. A path that does not decode is not its own.
+ * Otherwise no request is the creator's.
  * @param {object} args
  * @param {object} args.env
  * @param {object} args.daCtx daCtx.sourcePath is the store's path of the request
@@ -74,9 +72,10 @@ function refuse(req, status, error, headers = {}) {
 }
 
 /**
- * Anything in a page of the same origin may reach the service with the author's token. Refuse a
- * page of another origin, a link opened by the author, and anything the browser would show as a
- * document. A client that is no browser sends none of these headers.
+ * Whether the request is refused for its fetch metadata or its origin: a `sec-fetch-mode` of
+ * `navigate`, a `sec-fetch-dest` of a document, a frame or an embedded object, a `sec-fetch-site`
+ * other than `same-origin`, or, without `sec-fetch-site`, an `origin` other than the request's
+ * own. A request with none of these headers passes this check.
  */
 function notFromThePage(req) {
   const { headers } = req;
@@ -90,10 +89,8 @@ function notFromThePage(req) {
 
 /**
  * Whether the token is a sign-in cookie, which daCtx reads when there is no authorization
- * header. The browser adds a cookie to a link or an image of another site too, and a browser that
- * sends no fetch metadata sends no origin with those either, so only `sec-fetch-site` can say that
- * the page itself asks. A page of another origin cannot set the authorization header without a
- * preflight, and a preflight here is refused.
+ * header. A request whose token is a cookie needs `sec-fetch-site: same-origin`; one whose token
+ * is in the authorization header needs neither `sec-fetch-site` nor `origin`.
  */
 function tokenFromCookie(req) {
   return !req.headers.get('authorization');
@@ -109,9 +106,9 @@ function isHostCookieToken(req, daCtx) {
 }
 
 /**
- * Refuses what a service that decodes the path once more could read as another host or a step
- * up: an escaped dot, slash, backslash, percent sign or semicolon, a semicolon (a path parameter,
- * which some servers drop, so `..;` reads as `..`), an empty segment, a `.` or `..` segment, or an
+ * Whether the path after the forward's prefix, taken as it is written, is refused: it holds a
+ * percent-encoded dot, slash, backslash, percent sign or semicolon, a written semicolon, an
+ * empty segment other than a trailing one, a `.` or `..` segment, or an
  * escape that is not valid. A literal backslash never gets here: the URL parser has turned it into
  * a slash before this code runs.
  */
@@ -152,8 +149,8 @@ function withoutSls(search) {
 /**
  * Reads the body within the time limit, in chunks as they come, up to the limit, and joins them
  * once at the end, so the peak is about twice the body. A content-length over the limit is
- * refused before a byte is read, but no memory is reserved on its word: requests that say 4 MB
- * and then send nothing would hold it for the whole time limit. Stops reading as soon as the body
+ * refused before a byte is read; otherwise memory is taken only as bytes arrive, not on the
+ * content-length's word. Stops reading as soon as the body
  * is longer than it said or than the limit, or when the time is up. The reader is released on
  * every path, and cancelled on those that stop early.
  * @returns {Promise<{ body?: Uint8Array, status?: number }>} the body, or the status refusing it
@@ -168,10 +165,8 @@ async function readBody(req, ms) {
   const chunks = [];
   let size = 0;
   const reader = req.body.getReader();
-  // when the time is up, cancelling ends the read that is waiting. A race against a timer is not
-  // used: each race would leave a reaction on the timer that keeps its chunk alive until the end.
-  // Cancelling is not awaited, here or below, since a body that does not arrive may not end its
-  // reading either
+  // when the time is up, the reader is cancelled, which ends the read that is waiting; each read
+  // is awaited on its own, not raced against a timer. Cancelling is not awaited, here or below
   let late = false;
   const timer = setTimeout(() => {
     late = true;
@@ -244,7 +239,8 @@ export async function handleCreatorRequest({
   req, env, daCtx, headersTimeoutMs = TIME_LIMIT_MS, bodyTimeoutMs = TIME_LIMIT_MS,
 }) {
   const { service, secret } = readCreatorSetting(env);
-  // a name without a site has no page that could ask
+  // 404 when a setting is not usable, the site is not enabled, the name has no site, or the path
+  // is not under the forward's prefix
   if (!service || !secret || !isCreatorEnabled(env, daCtx)
     || !daCtx.site || !daCtx.path.startsWith(FORWARD_PREFIX)) {
     return refuse(req, 404, 'There is nothing at this address.');
@@ -291,9 +287,8 @@ export async function handleCreatorRequest({
 
   let response;
   try {
-    // cacheTtl, even 0, would make the runtime cache the answer whatever its headers say; a
-    // negative time for every status keeps it from caching at all. `cache: 'no-store'` needs a
-    // newer compatibility date than this worker's
+    // a cacheTtlByStatus of -1 for 100-599 asks the runtime not to cache the answer.
+    // `cache: 'no-store'` needs a newer compatibility date than this worker's
     response = await fetchWithin(headersTimeoutMs, target, {
       method: req.method,
       headers,

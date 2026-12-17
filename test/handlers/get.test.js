@@ -743,8 +743,8 @@ describe('GET handler and the creator forward', () => {
         untouched();
       });
 
-      // the store decodes a path, lower-cases it and drops empty segments, so these would reach a
-      // document under /.creator/
+      // each is under /.creator/ once decoded, lower-cased and without empty segments, as the
+      // store reads a path
       [
         '/.CREATOR/llm/x',
         '/.Creator/notes',

@@ -466,7 +466,7 @@ describe('worker fetch handler', () => {
       assert.strictEqual((await reader.read()).done, true);
     });
 
-    // a header set twice would read as both values joined with ", "
+    // Headers.get joins the values of a header set twice with ", "; each is compared with one value
     it('carries each of the forward\'s own headers exactly once after the CORS headers', async () => {
       globalThis.fetch = async () => new Response('{}', {
         headers: {
@@ -685,7 +685,7 @@ describe('worker fetch handler', () => {
       assert.doesNotMatch(errors[0], /null/);
     });
 
-    // the same harness with the setting, so a recorder that is never wired cannot pass the above
+    // the same harness with a usable setting, in which the forward's stand-in is entered
     describe('with a usable setting', () => {
       ['GET', 'HEAD', 'POST', 'OPTIONS', 'PUT'].forEach((method) => {
         [`${HOSTED}/.creator/llm/api/x`, `${LOCAL}/org/site/.creator/llm/api/x`].forEach((url) => {
@@ -703,7 +703,7 @@ describe('worker fetch handler', () => {
         });
       });
 
-      // the store would read these as /.creator/llm/x
+      // these are /.creator/llm/x once decoded, as the store reads a path
       ['GET', 'POST'].forEach((method) => {
         [`${HOSTED}/.%63reator/llm/x`, `${LOCAL}/org/site/.%63reator/llm/x`].forEach((url) => {
           it(`enters the creator for ${method} ${url}, with an escaped letter`, async () => {
@@ -753,7 +753,7 @@ describe('worker fetch handler', () => {
         ['*', 'org/*'].forEach((sites) => {
           requests.forEach(([method, path]) => {
             it(
-              `answers ${method} ${path} with ${what} exactly as without the creator when CREATOR_SITES is ${sites}`,
+              `answers ${method} ${path} with ${what} as with no creator setting when CREATOR_SITES is ${sites}`,
               async () => {
                 const beforeRes = await send(method, `${base}${path}`, {});
                 const before = {

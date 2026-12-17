@@ -58,8 +58,8 @@ function readCreatorSites(value) {
 
 /**
  * Reads the creator's service, forwarding secret and enabled sites. The service is not used when
- * its address is not https:, except for http: on this computer, or when building the forward's
- * address would drop a part of it without a word: a query, a fragment, a user name or a password.
+ * its address is not https:, except for http: on this computer, or when it has a query or a
+ * fragment, even an empty one, a user name or a password.
  * The secret is not used when it is missing, shorter than 32 characters, longer than 256, or has a
  * character outside its grammar. A site entry is not used unless it is *, org/* or org/site.
  * @param {object} env
@@ -229,9 +229,8 @@ const KEEP_MODE_ON_LINKS = `document.addEventListener('click', (event) => {
   link.setAttribute('href', url.href);
 }, true);`;
 
-// JSON.stringify keeps quotes and backslashes inside the string; escaping `<`, `>` and `&` keeps
-// `</script>` and `<!--` from ending or re-entering the element, and the line separators keep
-// older engines from ending the literal
+// the page's address is written as a JSON string literal in which `<`, `>`, `&`, U+2028 and
+// U+2029 are `\u` escapes, so the script element reads it as one string whatever it holds
 const SCRIPT_UNSAFE = {
   '<': '\\u003c',
   '>': '\\u003e',

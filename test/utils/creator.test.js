@@ -34,7 +34,7 @@ const layered = (
 ) => {
   const tree = fromHtml(html);
   creator.applyCreatorToDocument(tree, target, nonce);
-  // parsed again, so what is asserted is what a browser would read
+  // serialized and parsed again; what is asserted is the tree the serialized HTML parses into
   return fromHtml(toHtml(tree, { allowDangerousHtml: true }));
 };
 
@@ -87,7 +87,8 @@ describe('creator layer', () => {
       });
     });
 
-    // building the forward's address would drop these without a word
+    // a query or a fragment, even an empty one, a user name or a password makes the setting
+    // unusable
     [
       ['a query', 'http://localhost:4330/?key=1'],
       ['an empty query', 'http://localhost:4330/v1?'],
@@ -315,7 +316,7 @@ describe('creator layer', () => {
       assert.strictEqual(selectAll('body script', tree).length, 0);
     });
 
-    // two forward addresses, so an address fixed in the code cannot pass
+    // two forward addresses; the overlay's src and data-api follow each
     [API, 'https://localhost:4712/myorg/mysite/.creator/llm'].forEach((apiBase) => {
       it(`loads the overlay from ${apiBase} as a deferred classic script that can read document.currentScript`, () => {
         const [, overlay] = creatorScripts(layered({ pageUrl: PAGE, apiBase }));

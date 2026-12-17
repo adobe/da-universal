@@ -55,8 +55,8 @@ default environment, omit `--env stage`.
 The mode is on for a request only when the service and secret are usable, both the request's org
 and site are non-empty strings, and `CREATOR_SITES` names that page site. It is off when
 `CREATOR_LLM` is missing or is not usable: when it is not an `https:` address, except that
-`http:` is accepted for `localhost`, `127.0.0.1` and `[::1]`, or when it has a query, a fragment,
-a user name or a password, which the forward's address would drop. It is also off when
+`http:` is accepted for `localhost`, `127.0.0.1` and `[::1]`, or when it has a query or a
+fragment, even an empty one, a user name or a password. It is also off when
 `CREATOR_LLM_SECRET` is missing, shorter than 32 characters, longer than 256 characters, or has
 another character; and for every site when `CREATOR_SITES` is missing, empty or has no usable
 entry. An entry of another form is ignored. A service setting that is present but not usable, or
@@ -65,8 +65,8 @@ service and secret are usable are the sites setting's entries read; a line then 
 unusable string entry is ignored, or that a non-string setting is not used and the creator is on
 for no site. A line is written once for each request that reaches the handlers; not for
 `/favicon.ico`, `/robots.txt` and `/.rum/…`, which the worker answers before. No line repeats a
-setting's value. While the mode is off for a site, no request is answered differently than without
-the creator: `?creator` changes nothing, and an address under `/.creator/` is read as any other.
+setting's value. While the mode is off for a site, its requests are answered as with no creator setting:
+`?creator` changes nothing, and an address under `/.creator/` is read as any other.
 
 The layer adds two classic scripts to the head, immediately before its first script that has a
 `src` or whose `type`, without surrounding blanks and without regard to case, is `module`, or at
@@ -80,7 +80,7 @@ is used. The path is lower-case, and an `index` is its folder; on localhost, the
 the case that was typed. It also adds `?creator` to links (`a` and `area`) to other pages of the
 same origin, so the mode stays on. The creator service keeps what belongs to a page under this
 address and reads that site's code there. The address in the browser is on the preview's own host
-and differs from this address, so the overlay cannot derive it and the worker provides it. The
+and differs from this address; the worker provides this one. The
 second script loads the overlay from `/.creator/llm/overlay.js` with `defer`, so it runs after
 parsing and before deferred and module scripts that follow it and are not `async`. On localhost,
 these addresses start with `/{org}/{site}`. Its `data-auth` is `forwarded`.
@@ -96,10 +96,8 @@ The rendered page, its head and code, and the creator service forward still belo
 site. `CREATOR_SITES` is checked against that original page site, not the second site.
 
 While the mode is on, every address under `/.creator/` belongs to the creator as the store
-reads it: first decoded, then lower-cased, then without empty segments. This includes
-`/.CREATOR/…`, `//.creator/…`, `/.%63reator/…`, `/.%43reator/…` and
-`/%2f.creator/…`, since they reach the same documents. An address whose escapes do not decode
-is not the creator's. What is decoded is the store's path of the request (`daCtx.sourcePath`:
+reads it: first decoded, then lower-cased, then without empty segments. An address whose escapes
+do not decode is not the creator's. What is decoded is the store's path of the request (`daCtx.sourcePath`:
 lower-cased, without empty segments, with `index` for a folder and `.html` for a name without
 a dot). So `/.creator/` (store path `/.creator/index.html`) is the creator's, and
 `/.creator%2f` (it decodes to `/.creator`) is left to the store. The worker forwards only
@@ -110,8 +108,7 @@ from its last `__Host-auth_token` cookie when there is no such header, as `autho
 `CREATOR_LLM_SECRET` as `x-sl-forwarded`. When the page sends `x-sl-confirmed`, it passes that
 header on unchanged. It sends no cookie and no other header; in particular, it does not pass on
 the page's `x-sl-forwarded` or `x-sl-session`. It does not follow redirects, and asks the runtime
-not to cache at all (`cf: { cacheTtlByStatus: { '100-599': -1 } }`; `cacheTtl`, even 0, would make
-it cache whatever the answer's headers say). It passes back the status, the service's
+not to cache at all (`cf: { cacheTtlByStatus: { '100-599': -1 } }`). It passes back the status, the service's
 `content-type` and the body as a stream; no other header of the service. Every answer of the
 forward carries `cache-control: no-store`, `x-content-type-options: nosniff`,
 `content-security-policy: sandbox` and `cross-origin-resource-policy: same-origin`.
@@ -120,31 +117,25 @@ It refuses, with a JSON `{ "error": "…" }`:
 
 - any other address under `/.creator/`, in any case (404),
 - methods other than `GET` and `POST` (405),
-- a request that does not come from a page of the same origin (403): with `sec-fetch-site`,
+- a request refused for its fetch metadata or its `origin` (403): with `sec-fetch-site`,
   anything but `same-origin` (`none`, a link opened by the author, too); a navigation
   (`sec-fetch-mode: navigate`) or a `sec-fetch-dest` of `document`, `iframe`, `frame`, `embed` or
   `object`, whatever `sec-fetch-site` says; without `sec-fetch-site`, a foreign `origin`; and,
   when the token comes from a cookie (`__Host-auth_token`, or the unprefixed `auth_token`; there
   is no `authorization` header), any
-  request without `sec-fetch-site`, since a browser that sends no fetch metadata sends no
-  `origin` with a link or an image either. A token in the `authorization` header needs neither
-  header: a page of another origin cannot set it without a preflight, and the preflight is
-  refused,
+  request without `sec-fetch-site`. A token in the `authorization` header needs neither header,
 - a `POST` whose token comes from the `__Host-auth_token` cookie when `sec-fetch-mode` is missing
   or is neither `cors` nor `same-origin` (403); it is refused before its body is read.
-  The rule goes by `sec-fetch-mode` alone. A link's `ping` is `no-cors` and is refused. So is
-  `navigator.sendBeacon` with a body of a type a form can send (a string, a `Blob` of
-  `text/plain`). A script sends with `fetch` instead (`keepalive: true` when the page goes away;
-  a browser allows 64 KiB for such bodies).
+  The rule goes by `sec-fetch-mode` alone.
 - a request without a token (401),
 - a request without an `authorization` header whose token is not the last `__Host-auth_token`
   cookie, as when it comes from the unprefixed `auth_token` (401, asking the author to sign in
   again); with several `__Host-auth_token` cookies the last one counts, as everywhere in the
   worker, cookie names are case-sensitive, and the body of a refused `POST` is not read,
-- an address that holds an escaped dot, slash, backslash, percent sign or semicolon (`%2e`,
-  `%2f`, `%5c`, `%25`, `%3b`), a semicolon, an empty segment (a trailing slash is let through),
-  a `.` or `..` segment, or an escape that is not valid, or that would leave the service's path
-  once built (400),
+- a path after `/.creator/llm/` that, taken as it is written, holds a percent-encoded dot, slash,
+  backslash, percent sign or semicolon, a semicolon, an empty segment (a trailing slash is let
+  through), a `.` or `..` segment, or an escape that is not valid, or whose address, once built,
+  is not on the service's origin and under its path (400),
 - a `POST` body over 4 MB, or longer than its `content-length` (413); a `content-length` over
   4 MB is refused before the body is read, but no memory is reserved on its word: the body is
   read in chunks as they come and joined once at the end, so it takes about twice its size,
@@ -153,7 +144,7 @@ It refuses, with a JSON `{ "error": "…" }`:
 - a service that cannot be reached, sends no headers within 30 seconds, or redirects (502).
 
 A request whose name does not contain both a non-empty org and a non-empty site is not the
-creator's. The normal handlers answer it exactly as they do without the creator.
+creator's; the normal handlers answer it as with no creator setting.
 
 ## Login
 
