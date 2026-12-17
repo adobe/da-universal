@@ -10,9 +10,34 @@
  * governing permissions and limitations under the License.
  */
 import { daResp, get401 } from '../responses/index.js';
-import { isTrustedOrigin } from '../utils/constants.js';
+import { AUTH_COOKIE, SITE_COOKIE, isTrustedOrigin } from '../utils/constants.js';
 
-async function exchangeSiteToken(env, org, site, accessToken) {
+/**
+ * Builds a Set-Cookie value. Defaults match the partitioned cookies `gimme_cookie` sets for
+ * editors embedding the site.
+ */
+export function buildCookie(name, value, {
+  maxAge, sameSite = 'None', partitioned = sameSite === 'None', path = '/',
+} = {}) {
+  let cookie = `${name}=${value}; Secure; Path=${path}; HttpOnly; SameSite=${sameSite}`;
+  if (partitioned) cookie += '; Partitioned';
+  if (maxAge !== undefined) cookie += `; Max-Age=${maxAge}`;
+  return cookie;
+}
+
+const AUTH_MAX_AGE = 84600;
+
+export function authTokenCookie(authToken, options = {}) {
+  return buildCookie(AUTH_COOKIE, authToken, { ...options, maxAge: AUTH_MAX_AGE });
+}
+
+// siteTokenExpiry is in milliseconds
+export function siteTokenCookie({ siteToken, siteTokenExpiry }, options = {}) {
+  const maxAge = Math.floor((siteTokenExpiry - Date.now()) / 1000);
+  return buildCookie(SITE_COOKIE, siteToken, { ...options, maxAge });
+}
+
+export async function exchangeSiteToken(env, org, site, accessToken) {
   try {
     const response = await fetch(new URL('/auth/adobe/exchange', env.AEM_API), {
       method: 'POST',
@@ -64,17 +89,12 @@ export async function getCookie({ req, env, daCtx }) {
 
       const respHeaders = new Headers();
       respHeaders.append('Content-Type', 'text/plain');
-      respHeaders.append('Set-Cookie', `auth_token=${cookieValue}; Secure; Path=/; HttpOnly; SameSite=None; Partitioned; Max-Age=84600`);
+      respHeaders.append('Set-Cookie', authTokenCookie(cookieValue));
 
       // Try to exchange for site token
       if (org && site && !daCtx.siteToken) {
         const siteTokenData = await exchangeSiteToken(env, org, site, cookieValue);
-        if (siteTokenData) {
-          // Calculate Max-Age based on token expiry time (siteTokenExpiry is in milliseconds)
-          const now = Date.now();
-          const maxAge = Math.floor((siteTokenData.siteTokenExpiry - now) / 1000);
-          respHeaders.append('Set-Cookie', `site_token=${siteTokenData.siteToken}; Secure; Path=/; HttpOnly; SameSite=None; Partitioned; Max-Age=${maxAge}`);
-        }
+        if (siteTokenData) respHeaders.append('Set-Cookie', siteTokenCookie(siteTokenData));
       }
 
       return new Response('cookie set', { headers: respHeaders });

@@ -95,6 +95,91 @@ describe('GET handler', () => {
     });
   });
 
+  describe('login', () => {
+    let getHandler;
+    let called;
+    const env = {
+      IMS_HOST: 'https://ims.example',
+      IMS_CLIENT_ID: 'darkalley',
+      IMS_CLIENT_SECRET: 'shh',
+      LOGIN_STATE_SIGN_SECRET: 'secret',
+      LOGIN_HOST: 'login.preview.da.live',
+      LOGIN_SITE_SUFFIX: '.preview.da.live',
+    };
+    const route = (name) => async () => {
+      called = name;
+      return new Response(name);
+    };
+
+    beforeEach(async () => {
+      called = undefined;
+      getHandler = (await esmock('../../src/handlers/get.js', {
+        '../../src/routes/da-admin.js': { daSourceGet: route('daSourceGet') },
+        '../../src/routes/aem-proxy.js': { handleAEMProxyRequest: route('aem') },
+        '../../src/routes/login.js': {
+          startLogin: route('startLogin'),
+          confirmLogin: route('confirmLogin'),
+          relayAck: route('relayAck'),
+          logout: route('logout'),
+        },
+      })).default;
+    });
+
+    const get = (url, e = env) => {
+      const req = new Request(url);
+      return getHandler({ req, env: e, daCtx: getDaCtx(req) });
+    };
+
+    it('relays the IMS callback on the login host, which has no site', async () => {
+      await get('https://login.preview.da.live/.login/ack?code=c&state=s');
+      assert.strictEqual(called, 'relayAck');
+    });
+
+    it('asks to confirm the site on the login host', async () => {
+      await get('https://login.preview.da.live/.login?h=main--site--org.preview.da.live&path=/x');
+      assert.strictEqual(called, 'confirmLogin');
+    });
+
+    it('answers nothing else on the login host', async () => {
+      const res = await get('https://login.preview.da.live/index.html');
+      assert.strictEqual(res.status, 404);
+      assert.strictEqual(called, undefined);
+    });
+
+    it('starts the login on a site', async () => {
+      await get('https://main--site--org.preview.da.live/.login?path=/x');
+      assert.strictEqual(called, 'startLogin');
+    });
+
+    it('takes no code or token by GET on a site, and goes home', async () => {
+      const res = await get('https://main--site--org.preview.da.live/.login/ack?code=c&state=s&token=t');
+      assert.strictEqual(res.status, 303);
+      assert.strictEqual(res.headers.get('Location'), 'https://main--site--org.preview.da.live/');
+      assert.strictEqual(res.headers.getSetCookie().length, 0);
+      assert.strictEqual(called, undefined);
+    });
+
+    it('leaves /.login to the site when login is not configured', async () => {
+      await get('https://main--site--org.preview.da.live/.login', {});
+      assert.strictEqual(called, 'daSourceGet');
+    });
+
+    it('signs out on a site', async () => {
+      await get('https://main--site--org.preview.da.live/.logout?path=/x');
+      assert.strictEqual(called, 'logout');
+    });
+
+    it('leaves /.login to the site when the state signing secret is not set', async () => {
+      await get('https://main--site--org.preview.da.live/.login', { ...env, LOGIN_STATE_SIGN_SECRET: undefined });
+      assert.strictEqual(called, 'daSourceGet');
+    });
+
+    it('leaves /.logout to the site when login is not configured', async () => {
+      await get('https://main--site--org.preview.da.live/.logout', {});
+      assert.strictEqual(called, 'daSourceGet');
+    });
+  });
+
   describe('resource extensions', () => {
     let getHandler;
 

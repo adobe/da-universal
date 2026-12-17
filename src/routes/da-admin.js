@@ -36,8 +36,9 @@ import {
   SOURCE_UNDETERMINED_MESSAGE,
   SOURCE_FAILED_HTML_MESSAGE,
   SOURCE_FAILED_MESSAGE,
-  UNAUTHORIZED_HTML_MESSAGE,
+  unauthorizedHtml,
 } from '../utils/constants.js';
+import { loginPrompt } from './login.js';
 import { getEditorConfig } from '../storage/config.js';
 import getSiteConfig from '../storage/site.js';
 import getStore from '../storage/store.js';
@@ -149,7 +150,7 @@ async function sourceGet({ req, env, daCtx }) {
 
   // check if Authorization header is present
   if (!authToken) {
-    return get401(UNAUTHORIZED_HTML_MESSAGE);
+    return get401(unauthorizedHtml(loginPrompt(new URL(req.url), env)));
   }
 
   // determine the request type before `req` is reassigned to the admin request.
@@ -194,7 +195,9 @@ async function sourceGet({ req, env, daCtx }) {
   // the store is the only thing to see the token, and the authorbus extension recovers off the
   // da:401 meta rather than the status, so a refusal from the store gets that shell
   if (sourceResp.status === 401 || sourceResp.status === 403) {
-    return daResp({ body: UNAUTHORIZED_HTML_MESSAGE, status: sourceResp.status, contentType: 'text/html' });
+    // a 403 is a signed-in reader without access, whom signing in again would not help
+    const prompt = sourceResp.status === 401 ? loginPrompt(url, env) : '';
+    return daResp({ body: unauthorizedHtml(prompt), status: sourceResp.status, contentType: 'text/html' });
   }
 
   // only a 404 means "this document is not here". Composing the starter template over anything

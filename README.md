@@ -33,6 +33,82 @@ recognized. Scripts that already reference `quick-edit-init.js` are also left
 unchanged. Only modified responses have `Content-Length` and `Content-Encoding`
 removed; `HEAD` requests are unchanged.
 
+## Login
+
+Sites on `${ref}--${site}--${org}.preview.da.live` can sign the author in with IMS at the top level,
+without the editor iframe that `/gimme_cookie` needs.
+
+The whole IMS exchange happens on the login host, `login.preview.da.live`, so an authorization code never
+reaches a preview site. Any preview host can run its own JS, and an attacker could own one.
+
+1. `GET /.login?path=/page` on the site redirects to `https://login.preview.da.live/.login?h=<site host>&path=/page`.
+   It sets no cookie.
+2. The login host shows a page that names the site and asks the author to continue. The page can't be
+   framed (`frame-ancestors 'none'`, `X-Frame-Options: DENY`). Continue submits a form, `POST /.login`, to
+   the login host. That POST is accepted only with `Sec-Fetch-Site: same-origin` and
+   `Origin: https://login.preview.da.live`, so no other site can skip the page. The page sends
+   `Referrer-Policy: same-origin`; with `no-referrer` the browser would send `Origin: null` on that POST.
+   Continue is enabled once the page has been visible and focused for 500 ms. Without JS, a plain Continue
+   button is shown.
+3. The login host sets a `__Host-login_nonce_<hash>` cookie (`HttpOnly; Secure; SameSite=Lax; Path=/`,
+   10 minutes) and redirects to IMS. Each attempt has its own cookie, named after the start of the nonce
+   hash, so logins started in two tabs don't interfere. Because of the `__Host-` prefix, no preview site can
+   set or replace it. The request uses the authorization code flow with PKCE (S256), with a verifier derived
+   from the nonce. The `state` is `base64url(json).base64url(HMAC-SHA-256)`, signed with
+   `LOGIN_STATE_SIGN_SECRET`. It holds the site host, the return path, a SHA-256 hash of the nonce, and an
+   expiry.
+4. IMS calls back to `https://login.preview.da.live/.login/ack`. The login host verifies the state signature
+   and that the host is a `ref--site--org` preview host. It then checks that the nonce cookie of this
+   browser matches the hash in the state, so a login started in one browser can't be finished in another.
+   Only then does it redeem the code at `/ims/token/v3` and expire the nonce cookie.
+   It answers with a page that posts the token to `https://<site>/.login/ack` in a form that submits itself.
+   The token is never put in a URL. The page sends `Referrer-Policy: strict-origin`, because with
+   `no-referrer` the browser would send `Origin: null` on the post.
+5. The site's `POST /.login/ack` accepts the token only when `Origin` is `https://login.preview.da.live`,
+   which no page can forge. Like `/gimme_cookie`, it then exchanges the IMS token for a site token. It sets
+   `__Host-auth_token` and `__Host-site_token` as `HttpOnly; Secure; SameSite=Lax` (not partitioned) and
+   redirects to the return path with a 303.
+   `__Host-auth_token` lasts 84600 seconds, like the one `/gimme_cookie` sets; `__Host-site_token` lasts until the
+   site token expires. A `GET /.login/ack` on the site takes nothing and redirects to `/`.
+
+Preview sites don't use service workers. On a preview host, a request with `Service-Worker: script` gets a
+script that unregisters itself, and JavaScript proxied from aem.page carries `Vary: Service-Worker`.
+
+`GET /.logout?path=/page` on the site expires `__Host-auth_token` and `__Host-site_token`, both the `/.login`
+cookies and the partitioned ones `/gimme_cookie` sets, as well as the legacy unprefixed `auth_token` and
+`site_token`, and redirects to the return path. It only signs out when the
+request comes from the site itself or is typed (`Sec-Fetch-Site` `same-origin` or `none`). A link from any
+other site, including other preview sites, shows a page with a sign-out link instead. `/.logout` is never
+used as the return path after `/.login`.
+
+On preview sites, a page that answers 401 links to `/.login` and returns to that page after sign-in. Editor
+hosts and 403 pages get no link.
+
+A site can hold both the partitioned `/gimme_cookie` cookie and the `/.login` one. The worker reads the
+last `__Host-auth_token` and `__Host-site_token` the browser sends, which is the newest.
+
+The `__Host-` prefix binds these cookies to the exact host that sets them. Until the unprefixed
+`auth_token` and `site_token` cookies set before this change have expired, the worker falls back to them
+when no `__Host-` cookie is sent; a `__Host-` cookie always wins.
+
+Every preview site is the same site to the browser, so `SameSite=Lax` doesn't stop another preview site
+from posting with this site's cookies. A content `POST` is therefore accepted only when `Origin` is the
+site's own origin (same `ref--site--org`) or a trusted editor origin. Without an `Origin`, it is refused
+when it would authenticate with the auth cookie and accepted with an `Authorization` header.
+Requests proxied to aem.page carry no cookies, only the site token as `Authorization`.
+
+Configuration: `IMS_HOST`, `IMS_CLIENT_ID`, `IMS_SCOPE`, `LOGIN_HOST` and `LOGIN_SITE_SUFFIX` vars, plus the
+`LOGIN_STATE_SIGN_SECRET` and `IMS_CLIENT_SECRET` secrets, set separately for each environment. The client secret
+is always sent with the code exchange; `IMS_CLIENT_ID` does not work without it. Without these vars and
+secrets the `/.login` routes are off, which is the case in dev.
+
+| Env | Sites | Login host | IMS |
+|-----|-------|-------|-----|
+| prod | `*.preview.da.live` | `login.preview.da.live` | `ims-na1.adobelogin.com` |
+| stage | `*.stage-preview.da.live` | `login.stage-preview.da.live` | `ims-na1-stg1.adobelogin.com` |
+
+The URL `https://<login host>/.login/ack` must be registered as a redirect URI for the client on that IMS.
+
 ## Developing locally
 
 ### Run

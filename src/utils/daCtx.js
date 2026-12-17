@@ -9,6 +9,10 @@
  * OF ANY KIND, either express or implied. See the License for the specific language
  * governing permissions and limitations under the License.
  */
+import {
+  AUTH_COOKIE, LEGACY_AUTH_COOKIE, LEGACY_SITE_COOKIE, SITE_COOKIE,
+} from './constants.js';
+import { getLastCookie } from './cookies.js';
 
 function getRefSiteOrgPath(hostname, pathname) {
   if (hostname === 'localhost') {
@@ -45,14 +49,9 @@ function getAuthToken(req) {
     return req.headers.get('Authorization');
   }
 
-  const cookies = req.headers.get('Cookie');
-  if (cookies) {
-    const authTokenMatch = cookies.match(/auth_token=([^;]+)/);
-    if (authTokenMatch && authTokenMatch[1]) {
-      return `Bearer ${authTokenMatch[1]}`;
-    }
-  }
-  return undefined;
+  // TODO: drop the legacy fallback once the unprefixed cookies have expired
+  const authToken = getLastCookie(req, AUTH_COOKIE) ?? getLastCookie(req, LEGACY_AUTH_COOKIE);
+  return authToken ? `Bearer ${authToken}` : undefined;
 }
 
 function getSiteToken(req) {
@@ -61,14 +60,9 @@ function getSiteToken(req) {
     return siteTokenHeader;
   }
 
-  const cookies = req.headers.get('Cookie');
-  if (cookies) {
-    const siteTokenMatch = cookies.match(/site_token=([^;]+)/);
-    if (siteTokenMatch && siteTokenMatch[1]) {
-      return `token ${siteTokenMatch[1]}`;
-    }
-  }
-  return undefined;
+  // TODO: drop the legacy fallback once the unprefixed cookies have expired
+  const siteToken = getLastCookie(req, SITE_COOKIE) ?? getLastCookie(req, LEGACY_SITE_COOKIE);
+  return siteToken ? `token ${siteToken}` : undefined;
 }
 
 /**
