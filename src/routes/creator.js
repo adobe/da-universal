@@ -11,6 +11,8 @@
  */
 
 import { daResp } from '../responses/index.js';
+import { AUTH_COOKIE } from '../utils/constants.js';
+import { getLastCookie } from '../utils/cookies.js';
 import {
   CREATOR_API_PATH, isCreatorEnabled, readCreatorSetting,
 } from '../utils/creator.js';
@@ -87,7 +89,7 @@ function notFromThePage(req) {
 }
 
 /**
- * Whether the token is the `auth_token` cookie, which daCtx reads when there is no authorization
+ * Whether the token is a sign-in cookie, which daCtx reads when there is no authorization
  * header. The browser adds a cookie to a link or an image of another site too, and a browser that
  * sends no fetch metadata sends no origin with those either, so only `sec-fetch-site` can say that
  * the page itself asks. A page of another origin cannot set the authorization header without a
@@ -97,14 +99,13 @@ function tokenFromCookie(req) {
   return !req.headers.get('authorization');
 }
 
-function authTokenCookies(req) {
-  return (req.headers.get('cookie') || '').split(';').reduce((values, part) => {
-    const cookie = part.trim();
-    const equals = cookie.indexOf('=');
-    const name = equals === -1 ? cookie : cookie.slice(0, equals);
-    if (name === 'auth_token') values.push(equals === -1 ? '' : cookie.slice(equals + 1));
-    return values;
-  }, []);
+/**
+ * Whether the token daCtx holds is the last host-bound sign-in cookie, the only cookie the
+ * creator takes. daCtx reads the unprefixed one when there is no host-bound one.
+ */
+function isHostCookieToken(req, daCtx) {
+  const value = getLastCookie(req, AUTH_COOKIE);
+  return value !== undefined && daCtx.authToken === `Bearer ${value}`;
 }
 
 /**
@@ -259,12 +260,9 @@ export async function handleCreatorRequest({
     return refuse(req, 403, 'This browser does not say where its requests come from, so the creator cannot tell that the page itself asks.');
   }
   if (fromCookie) {
-    const cookies = authTokenCookies(req);
-    if (cookies.length !== 1 || daCtx.authToken !== `Bearer ${cookies[0]}`) {
-      return refuse(req, 400, 'The cookie does not name exactly one auth_token.');
-    }
+    if (!isHostCookieToken(req, daCtx)) return refuse(req, 401, 'Sign in again to use the creator.');
     if (req.method === 'POST' && !['cors', 'same-origin'].includes(req.headers.get('sec-fetch-mode'))) {
-      return refuse(req, 403, 'A POST using the auth_token cookie must come from fetch or XMLHttpRequest.');
+      return refuse(req, 403, `A POST using the ${AUTH_COOKIE} cookie must come from fetch or XMLHttpRequest.`);
     }
   }
 

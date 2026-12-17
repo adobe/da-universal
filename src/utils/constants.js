@@ -13,6 +13,8 @@
 export const TRUSTED_ORIGINS = [
   'https://da.live',
   'https://author.aem.live',
+  'https://aem.adobe.com',
+  'https://main-ew.d2ue5tepvls5lx.amplifyapp.com',
   'https://experience.adobe.com',
   'https://experience-stage.adobe.com',
   'https://localhost.corp.adobe.com:8080',
@@ -21,6 +23,7 @@ export const TRUSTED_ORIGINS = [
 export const TRUSTED_ORIGINS_PATTERNS = [
   /^https?:\/\/localhost(:\d+)?$/,
   /^https:\/\/[a-zA-Z0-9]+--da-live--adobe\.aem\.(live|page)$/,
+  /^https:\/\/[a-z0-9-]+\.d2izcoqra2ta4u\.amplifyapp\.com$/,
 ];
 
 /**
@@ -39,15 +42,18 @@ export function isTrustedOrigin(origin) {
   return TRUSTED_ORIGINS_PATTERNS.some((pattern) => pattern.test(origin));
 }
 
-export const UNAUTHORIZED_HTML_MESSAGE = `
+// the editor recovers off the da:401 meta, so the body is free for a message to the reader
+export const unauthorizedHtml = (body = '') => `
 <html>
 <head>
   <meta name="urn:adobe:aue:system:ab" content="da:401">
   <meta name="urn:adobe:aue:config:extensions" content="https://experience.adobe.com/solutions/CQ-universal-editor-extensions/static-assets/resources/authorbus-handler.html"/>
   <script src="https://universal-editor-service.adobe.io/cors.js" async></script>
 </head>
-<body></body>
+<body>${body}</body>
 </html>`;
+
+export const UNAUTHORIZED_HTML_MESSAGE = unauthorizedHtml();
 
 export const DEFAULT_HTML_TEMPLATE = '<body><header></header><main><div></div></main><footer></footer></body>';
 
@@ -70,3 +76,11 @@ export const SOURCE_UNDETERMINED_MESSAGE = 'Which store holds this document coul
 export const SOURCE_BUS_READ_ONLY_MESSAGE = 'This site is on the source bus, which this proxy only reads. Nothing was written, and retrying will not help.';
 
 export const DEFAULT_UNAUTHORIZED_HTML_MESSAGE = '<html><body><h1>401: Unauthorized</h1></body></html>';
+
+// `__Host-` cookies are bound to the exact host that sets them
+export const AUTH_COOKIE = '__Host-auth_token';
+export const SITE_COOKIE = '__Host-site_token';
+
+// TODO: remove once the unprefixed cookies have expired (auth_token lasts 84600s)
+export const LEGACY_AUTH_COOKIE = 'auth_token';
+export const LEGACY_SITE_COOKIE = 'site_token';

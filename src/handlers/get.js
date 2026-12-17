@@ -14,11 +14,23 @@ import { handleAEMProxyRequest } from '../routes/aem-proxy.js';
 import { getCookie } from '../routes/cookie.js';
 import { handleCreatorRequest, isCreatorRequest } from '../routes/creator.js';
 import { daSourceGet } from '../routes/da-admin.js';
+import {
+  LOGIN_ACK_PATH, LOGIN_PATH, LOGOUT_PATH, confirmLogin, isLoginEnabled, logout, relayAck,
+  siteAckGet, startLogin,
+} from '../routes/login.js';
 import { isSheetQuery } from '../utils/sheet.js';
 import { UpstreamError } from '../utils/upstream.js';
 
 export default async function getHandler({ req, env, daCtx }) {
   const { path } = daCtx;
+  const loginEnabled = isLoginEnabled(env);
+
+  // the login host has no ref--site--org, so it is answered before the site check
+  if (loginEnabled && new URL(req.url).hostname === env.LOGIN_HOST) {
+    if (path === LOGIN_PATH) return confirmLogin({ req, env });
+    if (path === LOGIN_ACK_PATH) return relayAck({ req, env });
+    return get404();
+  }
 
   // when its settings enable this named site, the creator's addresses are its own whatever
   // their extension
@@ -29,6 +41,9 @@ export default async function getHandler({ req, env, daCtx }) {
   if (path.startsWith('/robots.txt')) return getRobots();
 
   if (path.startsWith('/gimme_cookie')) return getCookie({ req, env, daCtx });
+  if (loginEnabled && path === LOGIN_PATH) return startLogin({ req, env });
+  if (loginEnabled && path === LOGIN_ACK_PATH) return siteAckGet({ req });
+  if (loginEnabled && path === LOGOUT_PATH) return logout({ req, env });
 
   const resourceRegex = /\.(css|js|js\.map|xml|woff|woff2|otf|ttf|plain\.html|html|mp4)$/i;
   const { searchParams } = new URL(req.url);

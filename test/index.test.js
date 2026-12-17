@@ -13,6 +13,7 @@
 /* eslint-env mocha */
 import assert from 'assert';
 import esmock from 'esmock';
+import actualWorker from '../src/index.js';
 
 // everything but the POST handler, so a write can be driven through the real route
 const READ_HANDLER_MOCKS = {
@@ -47,6 +48,80 @@ const throwingWorker = async (handler) => (await esmock('../src/index.js', {
 })).default;
 
 describe('worker fetch handler', () => {
+  describe('North Star preview cookie authentication', () => {
+    let originalFetch;
+    let exchanges;
+
+    beforeEach(() => {
+      originalFetch = globalThis.fetch;
+      exchanges = 0;
+      globalThis.fetch = async () => {
+        exchanges += 1;
+        return Response.json({});
+      };
+    });
+
+    afterEach(() => {
+      globalThis.fetch = originalFetch;
+    });
+
+    const cookieRequest = (origin, method) => new Request('https://main--site--org.preview.da.live/gimme_cookie', {
+      method,
+      headers: {
+        Origin: origin,
+        ...(method === 'OPTIONS' ? {
+          'Access-Control-Request-Method': 'GET',
+          'Access-Control-Request-Headers': 'authorization',
+        } : { Authorization: 'Bearer test-token' }),
+      },
+    });
+
+    [
+      'https://main-ew.d2izcoqra2ta4u.amplifyapp.com',
+      'https://edit-frame.d2izcoqra2ta4u.amplifyapp.com',
+      'https://edit-tools.d2izcoqra2ta4u.amplifyapp.com',
+      'https://main-ew.d2ue5tepvls5lx.amplifyapp.com',
+      'https://aem.adobe.com',
+    ].forEach((origin) => {
+      it(`allows credentialed cookie authentication from ${origin}`, async () => {
+        const env = { AEM_API: 'https://api.aem.live' };
+        const preflight = await actualWorker.fetch(cookieRequest(origin, 'OPTIONS'), env);
+        const cookie = await actualWorker.fetch(cookieRequest(origin, 'GET'), env);
+
+        assert.strictEqual(preflight.status, 204);
+        assert.strictEqual(cookie.status, 200);
+        for (const res of [preflight, cookie]) {
+          assert.strictEqual(res.headers.get('Access-Control-Allow-Origin'), origin);
+          assert.strictEqual(res.headers.get('Access-Control-Allow-Credentials'), 'true');
+        }
+        assert.match(cookie.headers.get('Set-Cookie'), /^__Host-auth_token=test-token;/);
+        assert.strictEqual(exchanges, 1);
+      });
+    });
+
+    [
+      'http://edit-frame.d2izcoqra2ta4u.amplifyapp.com',
+      'https://edit-frame.otherapp.amplifyapp.com',
+      'https://edit-frame.d2izcoqra2ta4u.amplifyapp.com.evil.example',
+      'https://edit-frame.evil.d2izcoqra2ta4u.amplifyapp.com',
+      'https://main-ew.d2ue5tepvls5lx.amplifyapp.com.evil.example',
+      'http://aem.adobe.com',
+      'https://aem.adobe.com.evil.example',
+    ].forEach((origin) => {
+      it(`refuses cookie authentication from ${origin}`, async () => {
+        const responses = await Promise.all(['OPTIONS', 'GET'].map((method) => actualWorker.fetch(cookieRequest(origin, method), {})));
+
+        for (const res of responses) {
+          assert.strictEqual(res.status, 403);
+          assert.strictEqual(res.headers.get('Access-Control-Allow-Origin'), '*');
+          assert.strictEqual(res.headers.get('Access-Control-Allow-Credentials'), null);
+          assert.strictEqual(res.headers.get('Set-Cookie'), null);
+        }
+        assert.strictEqual(exchanges, 0);
+      });
+    });
+  });
+
   describe('when a handler throws', () => {
     // a throw used to reject worker.fetch, and the runtime answered a bare 500 with no CORS on it,
     // which the editor cannot read at all
@@ -216,10 +291,48 @@ describe('worker fetch handler', () => {
     it('keeps it for an untrusted origin too', async () => {
       const worker = await busWorker();
 
-      const res = await worker.fetch(uePost('https://evil.example.com'), {});
+      const res = await worker.fetch(uePost('https://main--site--org.ue.da.live'), {});
 
       assert.strictEqual(res.headers.get('Allow'), 'GET, HEAD, OPTIONS');
       assert.strictEqual(res.headers.get('Access-Control-Allow-Origin'), '*');
+    });
+  });
+
+  describe('service workers', () => {
+    let worker;
+    const env = { LOGIN_SITE_SUFFIX: '.preview.da.live' };
+    const fetchAsWorker = (url, e = env, headers = { 'Service-Worker': 'script' }) => worker
+      .fetch(new Request(url, { headers }), e);
+
+    beforeEach(async () => {
+      worker = (await esmock('../src/index.js', HANDLER_MOCKS)).default;
+    });
+
+    it('answers a service worker script on a preview site with one that removes itself', async () => {
+      const res = await fetchAsWorker('https://main--site--org.preview.da.live/any/path/sw.js');
+
+      assert.strictEqual(res.status, 200);
+      assert.strictEqual(res.headers.get('Content-Type'), 'text/javascript');
+      assert.strictEqual(res.headers.get('Cache-Control'), 'no-store');
+      const body = await res.text();
+      assert.ok(body.includes('self.skipWaiting()'), body);
+      assert.ok(body.includes('self.registration.unregister()'), body);
+      assert.ok(!body.includes('fetch'), body);
+    });
+
+    it('serves the same script when it is not fetched as a service worker', async () => {
+      const res = await fetchAsWorker('https://main--site--org.preview.da.live/sw.js', env, {});
+
+      assert.strictEqual(res.status, 200);
+      assert.strictEqual(await res.text(), 'get-handled');
+    });
+
+    it('does not touch editor hosts or dev', async () => {
+      const editor = await fetchAsWorker('https://main--site--org.ue.da.live/sw.js');
+      const dev = await fetchAsWorker('https://main--site--org.preview.da.live/sw.js', {});
+
+      assert.strictEqual(editor.status, 200);
+      assert.strictEqual(dev.status, 200);
     });
   });
 
@@ -324,7 +437,7 @@ describe('worker fetch handler', () => {
           Origin: 'https://da.live',
           'Sec-Fetch-Site': 'same-site',
           'Sec-Fetch-Mode': 'cors',
-          Cookie: 'auth_token=a',
+          Cookie: '__Host-auth_token=a',
           'Content-Type': 'text/plain',
         },
       }), env);
@@ -342,7 +455,7 @@ describe('worker fetch handler', () => {
       }), { headers: { 'content-type': 'text/event-stream', 'access-control-allow-origin': 'https://evil.example' } });
 
       const res = await worker.fetch(new Request('https://main--site--org.ue.da.live/.creator/llm/api/stream', {
-        headers: { 'Sec-Fetch-Site': 'same-origin', Cookie: 'auth_token=a' },
+        headers: { 'Sec-Fetch-Site': 'same-origin', Cookie: '__Host-auth_token=a' },
       }), env);
 
       assert.notStrictEqual(res.headers.get('Access-Control-Allow-Origin'), 'https://evil.example');
@@ -366,7 +479,7 @@ describe('worker fetch handler', () => {
       });
 
       const res = await worker.fetch(new Request('https://main--site--org.ue.da.live/.creator/llm/api/x', {
-        headers: { 'Sec-Fetch-Site': 'same-origin', Cookie: 'auth_token=a' },
+        headers: { 'Sec-Fetch-Site': 'same-origin', Cookie: '__Host-auth_token=a' },
       }), env);
 
       assert.strictEqual(res.status, 200);

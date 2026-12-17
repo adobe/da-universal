@@ -13,6 +13,7 @@ import { getDaCtx } from './utils/daCtx.js';
 import { isTrustedOrigin } from './utils/constants.js';
 import { readCreatorSetting } from './utils/creator.js';
 import { handleCreatorRequest, isCreatorRequest } from './routes/creator.js';
+import { isLoginSiteHost } from './utils/login-state.js';
 
 import getHandler from './handlers/get.js';
 import { get404, getRobots } from './responses/index.js';
@@ -40,9 +41,24 @@ function withCorsHeaders(response, req) {
   });
 }
 
+function serviceWorkerRemover() {
+  const script = "self.addEventListener('install', () => self.skipWaiting());\n"
+    + "self.addEventListener('activate', (e) => e.waitUntil(self.registration.unregister()));\n";
+  return new Response(script, {
+    status: 200,
+    headers: { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' },
+  });
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+
+    // preview sites don't use service workers
+    if (req.headers.get('Service-Worker') === 'script'
+      && isLoginSiteHost(url.hostname, env.LOGIN_SITE_SUFFIX)) {
+      return serviceWorkerRemover();
+    }
 
     if (url.pathname === '/favicon.ico') return get404();
     if (url.pathname === '/robots.txt') return getRobots();

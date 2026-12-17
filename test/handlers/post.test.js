@@ -19,9 +19,11 @@ const { getDaCtx } = await import('../../src/utils/daCtx.js');
 describe('POST handler', () => {
   let postHandler;
   let writes;
+  let called;
 
   beforeEach(async () => {
     writes = 0;
+    called = undefined;
     postHandler = (await esmock('../../src/handlers/post.js', {
       '../../src/routes/da-admin.js': {
         daSourcePost: async () => {
@@ -29,7 +31,57 @@ describe('POST handler', () => {
           return new Response('', { status: 201 });
         },
       },
+      '../../src/routes/login.js': {
+        beginLogin: async () => {
+          called = 'beginLogin';
+          return new Response(null, { status: 303 });
+        },
+        siteAck: async () => {
+          called = 'siteAck';
+          return new Response(null, { status: 303 });
+        },
+      },
     })).default;
+  });
+
+  describe('login', () => {
+    const env = {
+      IMS_HOST: 'https://ims.example',
+      IMS_CLIENT_ID: 'darkalley',
+      IMS_CLIENT_SECRET: 'shh',
+      LOGIN_STATE_SIGN_SECRET: 'secret',
+      LOGIN_HOST: 'login.preview.da.live',
+      LOGIN_SITE_SUFFIX: '.preview.da.live',
+    };
+    const post = (url, e = env) => {
+      const req = new Request(url, { method: 'POST' });
+      return postHandler({ req, env: e, daCtx: getDaCtx(req) });
+    };
+
+    it('begins the login when the confirm page on the login host is submitted', async () => {
+      await post('https://login.preview.da.live/.login');
+      assert.strictEqual(called, 'beginLogin');
+      assert.strictEqual(writes, 0);
+    });
+
+    it('answers nothing else on the login host', async () => {
+      const res = await post('https://login.preview.da.live/other');
+      assert.strictEqual(res.status, 404);
+      assert.strictEqual(called, undefined);
+      assert.strictEqual(writes, 0);
+    });
+
+    it('takes the token on a site and never writes it to the content store', async () => {
+      await post('https://main--site--org.preview.da.live/.login/ack');
+      assert.strictEqual(called, 'siteAck');
+      assert.strictEqual(writes, 0);
+    });
+
+    it('leaves /.login/ack to the site when login is not configured', async () => {
+      await post('https://main--site--org.preview.da.live/.login/ack', {});
+      assert.strictEqual(called, undefined);
+      assert.strictEqual(writes, 1);
+    });
   });
 
   // the store url is built from org and site, so a hostname naming neither would send the author
@@ -50,6 +102,39 @@ describe('POST handler', () => {
 
     assert.strictEqual(res.status, 201);
     assert.strictEqual(writes, 1);
+  });
+
+  describe('write origin', () => {
+    const SITE = 'https://main--site--org.preview.da.live';
+    const post = (headers) => {
+      const req = new Request(`${SITE}/folder/content`, { method: 'POST', headers });
+      return postHandler({ req, env: {}, daCtx: getDaCtx(req) });
+    };
+
+    [
+      ['another site', { Origin: 'https://main--site2--org2.preview.da.live', Cookie: 'auth_token=t' }],
+      ['another branch of the site', { Origin: 'https://feat--site--org.preview.da.live', Cookie: 'auth_token=t' }],
+      ['another site, even with an Authorization header', { Origin: 'https://main--site2--org2.preview.da.live', Authorization: 'Bearer t' }],
+      ['no origin with the auth cookie', { Cookie: 'auth_token=t' }],
+    ].forEach(([name, headers]) => {
+      it(`refuses a write from ${name}`, async () => {
+        const res = await post(headers);
+        assert.strictEqual(res.status, 403);
+        assert.strictEqual(writes, 0);
+      });
+    });
+
+    [
+      ['the site itself with the auth cookie', { Origin: SITE, Cookie: 'auth_token=t' }],
+      ['a trusted editor', { Origin: 'https://da.live', Cookie: 'auth_token=t' }],
+      ['no origin with an Authorization header', { Authorization: 'Bearer t', Cookie: 'auth_token=t' }],
+    ].forEach(([name, headers]) => {
+      it(`forwards a write from ${name}`, async () => {
+        const res = await post(headers);
+        assert.strictEqual(res.status, 201);
+        assert.strictEqual(writes, 1);
+      });
+    });
   });
 
   describe('the creator forward', () => {

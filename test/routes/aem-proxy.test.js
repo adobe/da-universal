@@ -121,7 +121,7 @@ describe('native AEM HEAD proxying', () => {
     it(`forwards HEAD for ${path} without reading a response body`, async () => {
       const req = new Request(`https://main--site--org.preview.da.live${path}`, {
         method: 'HEAD',
-        headers: { 'x-site-token': 'token site-secret' },
+        headers: { 'x-site-token': 'token site-secret', Cookie: 'auth_token=ims-secret' },
       });
       const handler = (await esmock('../../src/handlers/head.js', {
         '../../src/routes/da-admin.js': {
@@ -141,6 +141,7 @@ describe('native AEM HEAD proxying', () => {
         assert.strictEqual(upstreamReq.url, `https://main--site--org.aem.page${path}`);
         assert.strictEqual(upstreamReq.headers.get('Origin'), 'https://main--site--org.aem.page');
         assert.strictEqual(upstreamReq.headers.get('Authorization'), 'token site-secret');
+        assert.strictEqual(upstreamReq.headers.get('Cookie'), null);
         assert.strictEqual(options.cf.cacheTtl, 0);
         const response = new Response(null, { headers });
         response.text = () => assert.fail('HEAD must not read the upstream body');
@@ -361,6 +362,45 @@ describe('AEM proxy script compatibility', () => {
     const res = await handleAEMProxyRequest({ req, env, daCtx: getDaCtx(req) });
 
     assert.strictEqual(await res.text(), '<html></html>');
+  });
+});
+
+describe('AEM proxy Vary: Service-Worker', () => {
+  let handleAEMProxyRequest;
+  const env = { LOGIN_SITE_SUFFIX: '.preview.da.live' };
+  const proxy = (url, contentType, headers = {}) => {
+    globalThis.fetch = async () => new Response('x', { headers: { 'Content-Type': contentType, ...headers } });
+    const req = new Request(url);
+    return handleAEMProxyRequest({ req, env, daCtx: getDaCtx(req) });
+  };
+
+  beforeEach(async () => {
+    ({ handleAEMProxyRequest } = await esmock('../../src/routes/aem-proxy.js'));
+  });
+
+  afterEach(() => {
+    delete globalThis.fetch;
+  });
+
+  it('varies a script on a preview site, keeping its Vary', async () => {
+    const res = await proxy('https://main--site--org.preview.da.live/sw.js', 'application/javascript', { Vary: 'Accept-Encoding' });
+    assert.strictEqual(res.headers.get('Vary'), 'Accept-Encoding, Service-Worker');
+  });
+
+  it('varies the compatibility-patched scripts.js too', async () => {
+    const res = await proxy('https://main--site--org.preview.da.live/scripts/scripts.js', 'text/javascript');
+    assert.ok(await res.text() !== 'x');
+    assert.strictEqual(res.headers.get('Vary'), 'Service-Worker');
+  });
+
+  it('leaves anything that is not a script alone', async () => {
+    const res = await proxy('https://main--site--org.preview.da.live/styles/styles.css', 'text/css');
+    assert.strictEqual(res.headers.get('Vary'), null);
+  });
+
+  it('leaves scripts on editor hosts alone', async () => {
+    const res = await proxy('https://main--site--org.ue.da.live/sw.js', 'application/javascript');
+    assert.strictEqual(res.headers.get('Vary'), null);
   });
 });
 

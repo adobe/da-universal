@@ -337,7 +337,7 @@ describe('the creator forward', () => {
       ['GET', 'POST'].forEach((method) => {
         it(`refuses a ${method} with ${title} with 403 and asks nothing`, async () => {
           const { res, fetched } = await forward('/.creator/llm/api/x', {
-            method, headers: { ...AUTH, cookie: 'auth_token=c', ...headers },
+            method, headers: { ...AUTH, cookie: '__Host-auth_token=c', ...headers },
           });
 
           await assertRefusal(res, 403);
@@ -358,7 +358,7 @@ describe('the creator forward', () => {
     ].forEach(([title, headers]) => {
       it(`is refused with 403 when it is same-origin with ${title}, and asks nothing`, async () => {
         const { res, fetched } = await forward('/.creator/llm/api/x', {
-          headers: { ...AUTH, cookie: 'auth_token=c', ...headers },
+          headers: { ...AUTH, cookie: '__Host-auth_token=c', ...headers },
         });
 
         await assertRefusal(res, 403);
@@ -388,7 +388,7 @@ describe('the creator forward', () => {
 
   // the browser adds the cookie to a link or an image of another site too, and a browser that
   // sends no fetch metadata sends no origin with those either
-  describe('a request whose token comes from the auth_token cookie', () => {
+  describe('a request whose token comes from the __Host-auth_token cookie', () => {
     [
       ['neither header', {}],
       ['our own origin and no sec-fetch-site', { origin: PAGE }],
@@ -399,7 +399,7 @@ describe('the creator forward', () => {
           const { res, fetched } = await forward('/.creator/llm/api/x', {
             method,
             headers: {
-              cookie: 'auth_token=c',
+              cookie: '__Host-auth_token=c',
               ...(method === 'POST' ? { 'sec-fetch-mode': 'cors' } : {}),
               ...headers,
             },
@@ -413,7 +413,7 @@ describe('the creator forward', () => {
     });
   });
 
-  describe('a POST whose token comes from the auth_token cookie', () => {
+  describe('a POST whose token comes from the __Host-auth_token cookie', () => {
     [
       ['sec-fetch-mode: no-cors', { 'sec-fetch-mode': 'no-cors' }],
       ['no sec-fetch-mode', {}],
@@ -426,7 +426,7 @@ describe('the creator forward', () => {
         const { res, fetched } = await forward('/.creator/llm/api/x', {
           method: 'POST',
           headers: {
-            cookie: 'auth_token=c',
+            cookie: '__Host-auth_token=c',
             'sec-fetch-site': 'same-origin',
             'content-type': 'text/plain',
             ...mode,
@@ -434,7 +434,8 @@ describe('the creator forward', () => {
           body: stream,
         });
 
-        await assertRefusal(res, 403);
+        const answer = await assertRefusal(res, 403);
+        assert.match(answer.error, /__Host-auth_token cookie must come from fetch/);
         assert.strictEqual(record.reads, 0);
         assert.strictEqual(fetched.length, 0);
       });
@@ -452,7 +453,7 @@ describe('the creator forward', () => {
       const { res, fetched } = await forward('/.creator/llm/api/x', {
         method: 'POST',
         headers: {
-          cookie: 'auth_token=c',
+          cookie: '__Host-auth_token=c',
           'sec-fetch-site': 'same-origin',
           'sec-fetch-mode': 'no-cors',
           'sec-fetch-dest': 'empty',
@@ -471,7 +472,7 @@ describe('the creator forward', () => {
         const { res, fetched } = await forward('/.creator/llm/api/x', {
           method: 'POST',
           headers: {
-            cookie: 'auth_token=c',
+            cookie: '__Host-auth_token=c',
             'sec-fetch-site': 'same-origin',
             'sec-fetch-mode': mode,
           },
@@ -487,7 +488,7 @@ describe('the creator forward', () => {
     it('passes on a GET with sec-fetch-mode: no-cors and sec-fetch-dest: image', async () => {
       const { res, fetched } = await forward('/.creator/llm/api/x', {
         headers: {
-          cookie: 'auth_token=c',
+          cookie: '__Host-auth_token=c',
           'sec-fetch-site': 'same-origin',
           'sec-fetch-mode': 'no-cors',
           'sec-fetch-dest': 'image',
@@ -509,53 +510,84 @@ describe('the creator forward', () => {
     });
   });
 
-  describe('the auth_token cookie that supplies the token', () => {
-    ['GET', 'POST'].forEach((method) => {
-      it(`refuses two auth_token cookies on a ${method} with 400 before asking anything`, async () => {
-        const body = method === 'POST' ? streamedBody({ chunk: 1, chunks: 1 }) : undefined;
-        const { res, fetched } = await forward('/.creator/llm/api/x', {
-          method,
-          headers: {
-            cookie: 'auth_token=a; auth_token=b',
-            'sec-fetch-site': 'same-origin',
-            ...(method === 'POST' ? { 'sec-fetch-mode': 'cors' } : {}),
-          },
-          ...(body ? { body: body.stream } : {}),
-        });
+  describe('the __Host-auth_token cookie that supplies the token', () => {
+    const fromCookie = (method, cookie, body) => forward('/.creator/llm/api/x', {
+      method,
+      headers: {
+        cookie,
+        'sec-fetch-site': 'same-origin',
+        ...(method === 'POST' ? { 'sec-fetch-mode': 'cors' } : {}),
+      },
+      ...(body === undefined ? {} : { body }),
+    });
 
-        const answer = await assertRefusal(res, 400);
-        assert.match(answer.error, /exactly one auth_token/);
-        assert.strictEqual(fetched.length, 0);
-        if (body) assert.strictEqual(body.record.reads, 0);
+    ['GET', 'POST'].forEach((method) => {
+      it(`passes on a ${method} with two __Host-auth_token cookies, with the last one`, async () => {
+        const { res, fetched } = await fromCookie(method, '__Host-auth_token=a; __Host-auth_token=b', method === 'POST' ? 'hello' : undefined);
+
+        assert.strictEqual(res.status, 200);
+        assert.strictEqual(fetched.length, 1);
+        assert.strictEqual(fetched[0].request.headers.get('authorization'), 'Bearer b');
+      });
+
+      [
+        ['only the unprefixed auth_token', 'auth_token=a'],
+        ['an empty __Host-auth_token and the unprefixed auth_token', '__Host-auth_token=; auth_token=a'],
+        ['__HOST-AUTH_TOKEN and the unprefixed auth_token', '__HOST-AUTH_TOKEN=a; auth_token=b'],
+      ].forEach(([title, cookie]) => {
+        it(`refuses a ${method} with ${title} with 401 before asking anything`, async () => {
+          const body = method === 'POST' ? streamedBody({ chunk: 1, chunks: 1 }) : undefined;
+          const { res, fetched } = await fromCookie(method, cookie, body?.stream);
+
+          const answer = await assertRefusal(res, 401);
+          assert.strictEqual(answer.error, 'Sign in again to use the creator.');
+          assert.strictEqual(fetched.length, 0);
+          if (body) assert.strictEqual(body.record.reads, 0);
+        });
       });
     });
 
-    it('refuses when getAuthToken found auth_token inside a longer cookie name', async () => {
+    it('refuses with 401 when the token daCtx holds is not the last __Host-auth_token', async () => {
       const { res, fetched } = await forward('/.creator/llm/api/x', {
-        headers: {
-          cookie: 'xauth_token=a; auth_token=b',
-          'sec-fetch-site': 'same-origin',
-        },
+        headers: { cookie: '__Host-auth_token=b', 'sec-fetch-site': 'same-origin' },
+        daCtx: { authToken: 'Bearer a' },
       });
 
-      const answer = await assertRefusal(res, 400);
-      assert.match(answer.error, /exactly one auth_token/);
+      const answer = await assertRefusal(res, 401);
+      assert.strictEqual(answer.error, 'Sign in again to use the creator.');
       assert.strictEqual(fetched.length, 0);
     });
 
     [
-      ['auth_token=b; xauth_token=a', 'Bearer b'],
-      ['other=1; auth_token=b', 'Bearer b'],
-      ['AUTH_TOKEN=a; auth_token=b', 'Bearer b'],
+      ['auth_token=a; __Host-auth_token=b', 'Bearer b'],
+      ['__Host-auth_token=b; auth_token=a', 'Bearer b'],
+      ['__Host-auth_token=b; x__Host-auth_token=a', 'Bearer b'],
+      ['x__Host-auth_token=a; __Host-auth_token=b', 'Bearer b'],
+      ['other=1; __Host-auth_token=b', 'Bearer b'],
+      ['__HOST-AUTH_TOKEN=a; __Host-auth_token=b', 'Bearer b'],
     ].forEach(([cookie, authorization]) => {
       it(`sends ${authorization} from Cookie: ${cookie}, without sending the cookie`, async () => {
-        const { res, fetched } = await forward('/.creator/llm/api/x', {
-          headers: { cookie, 'sec-fetch-site': 'same-origin' },
-        });
+        const { res, fetched } = await fromCookie('GET', cookie);
 
         assert.strictEqual(res.status, 200);
         assert.strictEqual(fetched.length, 1);
         assert.strictEqual(fetched[0].request.headers.get('authorization'), authorization);
+        assert.strictEqual(fetched[0].request.headers.get('cookie'), null);
+      });
+    });
+
+    // the cookies are not read when the token is in the authorization header
+    [
+      'auth_token=a',
+      '__Host-auth_token=a; __Host-auth_token=b',
+      '__Host-auth_token=a; auth_token=b',
+    ].forEach((cookie) => {
+      it(`sends the authorization header's token with Cookie: ${cookie}`, async () => {
+        const { res, fetched } = await forward('/.creator/llm/api/x', { headers: { ...AUTH, cookie } });
+
+        assert.strictEqual(res.status, 200);
+        assert.strictEqual(fetched.length, 1);
+        assert.strictEqual(fetched[0].request.headers.get('authorization'), AUTH.authorization);
         assert.strictEqual(fetched[0].request.headers.get('cookie'), null);
       });
     });
@@ -910,7 +942,7 @@ describe('the creator forward', () => {
           authorization: 'Bearer from-header',
           accept: 'text/event-stream',
           'content-type': 'application/json',
-          cookie: 'auth_token=from-cookie; site_token=s; other=o',
+          cookie: '__Host-auth_token=from-cookie; site_token=s; other=o',
           'x-sl-confirmed': '1',
           'x-sl-forwarded': 'from-the-page',
           'x-sl-session': 'from-the-page',
@@ -951,10 +983,10 @@ describe('the creator forward', () => {
       assert.notStrictEqual(fetched[0].request.headers.get('x-sl-confirmed'), '1');
     });
 
-    it('sends the token from the auth_token cookie and the secret, but no cookie or confirmation', async () => {
+    it('sends the token from the __Host-auth_token cookie and the secret, but no cookie or confirmation', async () => {
       const { fetched } = await forward('/.creator/llm/api/x', {
         headers: {
-          cookie: 'site_token=s; auth_token=from-cookie',
+          cookie: 'site_token=s; __Host-auth_token=from-cookie',
           'sec-fetch-site': 'same-origin',
           'x-sl-session': 'from-the-page',
         },
