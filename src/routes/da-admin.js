@@ -157,7 +157,8 @@ async function sourceGet({ req, env, daCtx }) {
   // quick-edit takes precedence; UE is gated on its hosted suffixes or configured local host;
   // preview hosts render the composed page as-is.
   const url = new URL(req.url);
-  const isQuickEdit = url.searchParams.has('quick-edit');
+  const quickEditRef = url.searchParams.get('quick-edit');
+  const isQuickEdit = quickEditRef !== null;
   const isUE = url.hostname.endsWith('.ue.da.live')
     || url.hostname.endsWith('.stage-ue.da.live')
     || url.host === env.UE_HOST;
@@ -185,7 +186,7 @@ async function sourceGet({ req, env, daCtx }) {
     // quick-edit still needs a working shell (with the import map) so the editor
     // can load into this page, even when the site does not exist.
     if (isQuickEdit) {
-      return buildQuickEditNotFoundResponse();
+      return buildQuickEditNotFoundResponse(quickEditRef);
     }
     return get404(SITE_NOT_FOUND_HTML_MESSAGE);
   }
@@ -221,7 +222,7 @@ async function sourceGet({ req, env, daCtx }) {
   // layer the request-specific instrumentation on top of the composed page
   if (isQuickEdit) {
     // the composed head owns its policy because applyCsp rewrote it
-    applyQuickEditToDocument(documentTree, nonce);
+    applyQuickEditToDocument(documentTree, nonce, quickEditRef);
   } else if (isUE) {
     await applyUEInstrumentation(documentTree, daCtx, aemCtx, nonce);
   }
