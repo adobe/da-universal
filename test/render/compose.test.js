@@ -95,32 +95,63 @@ describe('render compose', () => {
     assert.ok(html.includes('Header content'));
   });
 
-  it('adds the empty header and footer the html pipeline renders when the body lacks them', async () => {
+  describe('header and footer around main, as rendered by the html pipeline', () => {
+    const compose = (body) => composeHtml(daCtx, aemCtx, body, headHtml);
     const bodyElements = (tree) => select('body', tree).children
       .filter((node) => node.type === 'element').map((node) => node.tagName);
-    // migrated source stored as a full document, and an HLX6 save without header/footer
-    const migrated = await Promise.all([
-      '<html><head></head><body><main><div><p>Migrated</p></div></main></body></html>',
-      '<body>\n<main>\n  <div><p>Migrated</p></div>\n</main>\n</body>',
-    ].map((body) => composeHtml(daCtx, aemCtx, body, headHtml)));
-    for (const tree of migrated) {
+    const outer = (tree, tag) => toHtml(select(tag, tree));
+
+    it('adds both when the body has neither', async () => {
+      const tree = await compose('<main><div><p>Content</p></div></main>');
       assert.deepStrictEqual(bodyElements(tree), ['header', 'main', 'footer']);
-      assert.strictEqual(select('header', tree).children.length, 0);
-      assert.strictEqual(select('footer', tree).children.length, 0);
-      assert.ok(serializeHtml(tree).includes('Migrated'));
-    }
+      assert.strictEqual(outer(tree, 'header'), '<header></header>');
+      assert.strictEqual(outer(tree, 'footer'), '<footer></footer>');
+      assert.strictEqual(outer(tree, 'main'), '<main><div><p>Content</p></div></main>');
+    });
 
-    const partial = await composeHtml(daCtx, aemCtx, '<header><p>Nav</p></header><main></main>', headHtml);
-    assert.deepStrictEqual(bodyElements(partial), ['header', 'main', 'footer']);
-    assert.strictEqual(toHtml(select('header', partial)), '<header><p>Nav</p></header>');
+    it('adds the footer when the body only has a header', async () => {
+      const tree = await compose('<header><p>Nav</p></header><main><div></div></main>');
+      assert.deepStrictEqual(bodyElements(tree), ['header', 'main', 'footer']);
+      assert.strictEqual(outer(tree, 'header'), '<header><p>Nav</p></header>');
+      assert.strictEqual(outer(tree, 'footer'), '<footer></footer>');
+    });
 
-    const complete = await composeHtml(daCtx, aemCtx, '<header></header><main></main><footer><p>F</p></footer>', headHtml);
-    assert.deepStrictEqual(bodyElements(complete), ['header', 'main', 'footer']);
-    assert.strictEqual(toHtml(select('footer', complete)), '<footer><p>F</p></footer>');
+    it('adds the header when the body only has a footer', async () => {
+      const tree = await compose('<main><div></div></main><footer><p>Foot</p></footer>');
+      assert.deepStrictEqual(bodyElements(tree), ['header', 'main', 'footer']);
+      assert.strictEqual(outer(tree, 'header'), '<header></header>');
+      assert.strictEqual(outer(tree, 'footer'), '<footer><p>Foot</p></footer>');
+    });
 
-    // a body without <main> is left as stored
-    const fragment = await composeHtml(daCtx, aemCtx, '<div><p>content</p></div>', headHtml);
-    assert.deepStrictEqual(bodyElements(fragment), ['div']);
+    it('keeps the body unchanged when it has both', async () => {
+      const tree = await compose('<header><p>Nav</p></header><main><div></div></main><footer><p>Foot</p></footer>');
+      assert.deepStrictEqual(bodyElements(tree), ['header', 'main', 'footer']);
+      assert.strictEqual(outer(tree, 'header'), '<header><p>Nav</p></header>');
+      assert.strictEqual(outer(tree, 'footer'), '<footer><p>Foot</p></footer>');
+    });
+
+    it('handles sources stored as a full document or with whitespace around main', async () => {
+      const [document, saved] = await Promise.all([
+        compose('<html><head></head><body><main><div><p>Migrated</p></div></main></body></html>'),
+        compose('<body>\n<main>\n  <div><p>Saved</p></div>\n</main>\n</body>'),
+      ]);
+      assert.deepStrictEqual(bodyElements(document), ['header', 'main', 'footer']);
+      assert.deepStrictEqual(bodyElements(saved), ['header', 'main', 'footer']);
+      assert.ok(serializeHtml(document).includes('Migrated'));
+      assert.ok(serializeHtml(saved).includes('Saved'));
+    });
+
+    it('only looks at body-level elements, not headers or footers inside main', async () => {
+      const tree = await compose('<main><div><header><p>In</p></header><footer><p>In</p></footer></div></main>');
+      assert.deepStrictEqual(bodyElements(tree), ['header', 'main', 'footer']);
+      assert.strictEqual(outer(tree, 'body > header'), '<header></header>');
+      assert.strictEqual(outer(tree, 'body > footer'), '<footer></footer>');
+    });
+
+    it('leaves a body without main as stored', async () => {
+      const tree = await compose('<div><p>content</p></div>');
+      assert.deepStrictEqual(bodyElements(tree), ['div']);
+    });
   });
 
   it('does not add any UE instrumentation', async () => {
