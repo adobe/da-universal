@@ -150,9 +150,10 @@ describe('daSourceGet', () => {
         },
       },
       '../../src/utils/quick-edit.js': {
-        applyQuickEditToDocument: (documentTree, nonce) => {
+        applyQuickEditToDocument: (documentTree, nonce, ref) => {
           calls.quickEdit += 1;
           calls.quickEditNonce = nonce;
+          calls.quickEditRef = ref;
         },
       },
       '../../src/storage/config.js': {
@@ -241,6 +242,16 @@ describe('daSourceGet', () => {
     assert.strictEqual(calls.ue, 0);
   });
 
+  it('passes the quick-edit value on to the head injection', async () => {
+    const daSourceGet = await mockDaSourceGet();
+    const req = authedReq('https://main--site--org.ue.da.live/folder/content?quick-edit=splitscr');
+    const daCtx = getDaCtx(req);
+
+    await daSourceGet({ req, env, daCtx });
+
+    assert.strictEqual(calls.quickEditRef, 'splitscr');
+  });
+
   it('composes a template when the stored content is missing', async () => {
     const daSourceGet = await mockDaSourceGet();
     const missingEnv = {
@@ -292,6 +303,16 @@ describe('daSourceGet', () => {
     const html = await res.text();
     assert.ok(html.includes('importmap'));
     assert.ok(!html.includes('There is no site at this address'));
+  });
+
+  it('loads the quick-edit initializer of the requested branch when there is no such site', async () => {
+    const daSourceGet = await mockDaSourceGet({ site: { exists: false } });
+    const req = authedReq('https://main--site--org.ue.da.live/folder/content?quick-edit=splitscr');
+    const daCtx = getDaCtx(req);
+
+    const res = await daSourceGet({ req, env, daCtx });
+
+    assert.ok((await res.text()).includes('https://splitscr--da-nx--adobe.aem.live/nx/public/plugins/quick-edit/quick-edit-init.js'));
   });
 
   it('returns not-found for non-quick-edit when there is no such site', async () => {
@@ -438,16 +459,23 @@ describe('daSourceGet CSP nonce', () => {
     assert.ok(!html.includes('nonce="aem"'));
   });
 
-  it('stamps the minted nonce on the injected quick-edit import map and initializer', async () => {
-    const html = await serve('https://main--site--org.ue.da.live/folder/content?quick-edit');
-    const tree = fromHtml(html);
-    const nonce = mintedNonce(tree);
+  [
+    ['', 'https://da.live'],
+    ['=splitscr', 'https://splitscr--da-nx--adobe.aem.live'],
+  ].forEach(([query, origin]) => {
+    it(`stamps the minted nonce on the injected quick-edit import map and the ${origin} initializer`, async () => {
+      const html = await serve(`https://main--site--org.ue.da.live/folder/content?quick-edit${query}`);
+      const tree = fromHtml(html);
+      const nonce = mintedNonce(tree);
+      const initializer = select('head script[src$="/quick-edit-init.js"]', tree);
 
-    assert.ok(nonce);
-    assert.notStrictEqual(nonce, 'aem');
-    assert.strictEqual(select('head script[type="importmap"]', tree).properties.nonce, nonce);
-    assert.strictEqual(select('head script[src$="/quick-edit-init.js"]', tree).properties.nonce, nonce);
-    assert.ok(!html.includes('nonce="aem"'));
+      assert.ok(nonce);
+      assert.notStrictEqual(nonce, 'aem');
+      assert.strictEqual(select('head script[type="importmap"]', tree).properties.nonce, nonce);
+      assert.strictEqual(initializer.properties.nonce, nonce);
+      assert.strictEqual(initializer.properties.src, `${origin}/nx/public/plugins/quick-edit/quick-edit-init.js`);
+      assert.ok(!html.includes('nonce="aem"'));
+    });
   });
 });
 
