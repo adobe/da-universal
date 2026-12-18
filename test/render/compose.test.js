@@ -16,6 +16,7 @@ import { describe, it, before } from 'mocha';
 import esmock from 'esmock';
 import { select, selectAll } from 'hast-util-select';
 import { fromHtml } from 'hast-util-from-html';
+import { toHtml } from 'hast-util-to-html';
 import applyCsp from '../../src/render/csp.js';
 
 describe('render compose', () => {
@@ -92,6 +93,65 @@ describe('render compose', () => {
     const body = '<header class="da-metadata"><p>Header content</p></header><main></main>';
     const html = serializeHtml(await composeHtml(daCtx, aemCtx, body, headHtml));
     assert.ok(html.includes('Header content'));
+  });
+
+  describe('header and footer around main, as rendered by the html pipeline', () => {
+    const compose = (body) => composeHtml(daCtx, aemCtx, body, headHtml);
+    const bodyElements = (tree) => select('body', tree).children
+      .filter((node) => node.type === 'element').map((node) => node.tagName);
+    const outer = (tree, tag) => toHtml(select(tag, tree));
+
+    it('adds both when the body has neither', async () => {
+      const tree = await compose('<main><div><p>Content</p></div></main>');
+      assert.deepStrictEqual(bodyElements(tree), ['header', 'main', 'footer']);
+      assert.strictEqual(outer(tree, 'header'), '<header></header>');
+      assert.strictEqual(outer(tree, 'footer'), '<footer></footer>');
+      assert.strictEqual(outer(tree, 'main'), '<main><div><p>Content</p></div></main>');
+    });
+
+    it('adds the footer when the body only has a header', async () => {
+      const tree = await compose('<header><p>Nav</p></header><main><div></div></main>');
+      assert.deepStrictEqual(bodyElements(tree), ['header', 'main', 'footer']);
+      assert.strictEqual(outer(tree, 'header'), '<header><p>Nav</p></header>');
+      assert.strictEqual(outer(tree, 'footer'), '<footer></footer>');
+    });
+
+    it('adds the header when the body only has a footer', async () => {
+      const tree = await compose('<main><div></div></main><footer><p>Foot</p></footer>');
+      assert.deepStrictEqual(bodyElements(tree), ['header', 'main', 'footer']);
+      assert.strictEqual(outer(tree, 'header'), '<header></header>');
+      assert.strictEqual(outer(tree, 'footer'), '<footer><p>Foot</p></footer>');
+    });
+
+    it('keeps the body unchanged when it has both', async () => {
+      const tree = await compose('<header><p>Nav</p></header><main><div></div></main><footer><p>Foot</p></footer>');
+      assert.deepStrictEqual(bodyElements(tree), ['header', 'main', 'footer']);
+      assert.strictEqual(outer(tree, 'header'), '<header><p>Nav</p></header>');
+      assert.strictEqual(outer(tree, 'footer'), '<footer><p>Foot</p></footer>');
+    });
+
+    it('handles sources stored as a full document or with whitespace around main', async () => {
+      const [document, saved] = await Promise.all([
+        compose('<html><head></head><body><main><div><p>Migrated</p></div></main></body></html>'),
+        compose('<body>\n<main>\n  <div><p>Saved</p></div>\n</main>\n</body>'),
+      ]);
+      assert.deepStrictEqual(bodyElements(document), ['header', 'main', 'footer']);
+      assert.deepStrictEqual(bodyElements(saved), ['header', 'main', 'footer']);
+      assert.ok(serializeHtml(document).includes('Migrated'));
+      assert.ok(serializeHtml(saved).includes('Saved'));
+    });
+
+    it('only looks at body-level elements, not headers or footers inside main', async () => {
+      const tree = await compose('<main><div><header><p>In</p></header><footer><p>In</p></footer></div></main>');
+      assert.deepStrictEqual(bodyElements(tree), ['header', 'main', 'footer']);
+      assert.strictEqual(outer(tree, 'body > header'), '<header></header>');
+      assert.strictEqual(outer(tree, 'body > footer'), '<footer></footer>');
+    });
+
+    it('leaves a body without main as stored', async () => {
+      const tree = await compose('<div><p>content</p></div>');
+      assert.deepStrictEqual(bodyElements(tree), ['div']);
+    });
   });
 
   it('does not add any UE instrumentation', async () => {
