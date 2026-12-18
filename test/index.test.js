@@ -258,6 +258,37 @@ describe('worker fetch handler', () => {
       assert.strictEqual(res.headers.get('Access-Control-Allow-Methods'), 'GET, HEAD, POST, OPTIONS');
       assert.strictEqual(res.headers.get('Access-Control-Allow-Headers'), 'Authorization, Content-Type, x-site-token');
     });
+
+    // the allowed origin depends on Origin, so a browser must not reuse a cached `*` answer (an
+    // <img> load sends no Origin) for a credentialed fetch from a trusted origin
+    it('varies on Origin for a trusted origin', async () => {
+      const req = new Request('https://main--site--org.ue.da.live/some/path', {
+        headers: { Origin: 'https://da.live' },
+      });
+      const res = await worker.fetch(req, {});
+
+      assert.strictEqual(res.headers.get('Vary'), 'Origin');
+    });
+
+    it('varies on Origin when no Origin header is present', async () => {
+      const req = new Request('https://main--site--org.ue.da.live/some/path');
+      const res = await worker.fetch(req, {});
+
+      assert.strictEqual(res.headers.get('Vary'), 'Origin');
+    });
+
+    it('keeps the Vary values the handler set', async () => {
+      const varyWorker = (await esmock('../src/index.js', {
+        ...HANDLER_MOCKS,
+        '../src/handlers/get.js': {
+          default: async () => new Response('js', { headers: { Vary: 'Accept-Encoding, Service-Worker' } }),
+        },
+      })).default;
+      const req = new Request('https://main--site--org.preview.da.live/scripts/scripts.js');
+      const res = await varyWorker.fetch(req, {});
+
+      assert.strictEqual(res.headers.get('Vary'), 'Accept-Encoding, Service-Worker, Origin');
+    });
   });
 
   // withCorsHeaders rebuilds every response from the handler, so a header the route set only
