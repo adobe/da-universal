@@ -26,7 +26,22 @@ const QUICK_EDIT_IMPORT_MAP = {
   },
 };
 
-const QUICK_EDIT_INIT = 'https://da.live/nx/public/plugins/quick-edit/quick-edit-init.js';
+const QUICK_EDIT_INIT_PATH = '/nx/public/plugins/quick-edit/quick-edit-init.js';
+
+/**
+ * The initializer for a `quick-edit` query value: `local` and da-nx branch names load
+ * from that da-nx, anything else (`on`, a JSON payload) from da.live.
+ * @param {string | null | undefined} ref
+ * @returns {string}
+ */
+function getQuickEditInit(ref) {
+  const branch = ref?.toLowerCase();
+  if (branch === 'local') return `http://localhost:6456${QUICK_EDIT_INIT_PATH}`;
+  if (branch && branch !== 'on' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(branch)) {
+    return `https://${branch}--da-nx--adobe.aem.live${QUICK_EDIT_INIT_PATH}`;
+  }
+  return `https://da.live${QUICK_EDIT_INIT_PATH}`;
+}
 
 // Appended to a site's scripts.js that does not export the functions the initializer
 // needs. It runs in the script's own scope, so private functions are reachable there.
@@ -111,8 +126,9 @@ export function extractCspNonce(cspHeader) {
  * external head script, unless the document already loads quick-edit-init.js.
  * @param {import('hast').Root} tree The document tree (mutated in place)
  * @param {string | undefined} [nonce] CSP nonce for injected scripts
+ * @param {string | null} [ref] The `quick-edit` query value
  */
-export function applyQuickEditToDocument(tree, nonce) {
+export function applyQuickEditToDocument(tree, nonce, ref) {
   const alreadyInitialized = selectAll('script[src]', tree).some((node) => {
     try {
       const { pathname } = new URL(node.properties.src, 'https://da.local');
@@ -137,7 +153,7 @@ export function applyQuickEditToDocument(tree, nonce) {
     : Math.max(firstExternal, afterImportMaps);
   head.children.splice(position, 0, h('script', {
     type: 'module',
-    src: QUICK_EDIT_INIT,
+    src: getQuickEditInit(ref),
     ...(nonce === undefined ? {} : { nonce }),
   }));
 }
@@ -202,12 +218,13 @@ export async function applyQuickEditCompatToScript(response) {
 /**
  * Build the quick-edit 404 response for when there is no such site: a minimal page shell with
  * the import map and initializer injected, so the editor can still load into it.
+ * @param {string | null} [ref] The `quick-edit` query value
  * @returns {Response}
  */
-export function buildQuickEditNotFoundResponse() {
+export function buildQuickEditNotFoundResponse(ref) {
   console.log('[quick-edit] doc compose: no such site, serving a minimal scaffold');
   const tree = fromHtml(`<html><head></head>${DEFAULT_HTML_TEMPLATE}</html>`);
-  applyQuickEditToDocument(tree, undefined);
+  applyQuickEditToDocument(tree, undefined, ref);
   const body = toHtml(tree, { allowDangerousHtml: true });
   return daResp({
     status: 404,
