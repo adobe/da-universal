@@ -36,7 +36,13 @@ const uePost = (url, html = DOC) => {
 };
 
 const build = async (overrides = {}) => {
-  const { status = 201, busError, exists = true } = overrides;
+  const {
+    status = 201,
+    busError,
+    exists = true,
+    contentOrg = 'org',
+    contentSite = 'site',
+  } = overrides;
   const onSourceBus = 'site' in overrides ? overrides.site : LEGACY_STORE;
   const seen = {
     bus: [], legacy: [], probes: 0, order: [],
@@ -80,7 +86,13 @@ const build = async (overrides = {}) => {
         seen.probes += 1;
         seen.order.push('lookup');
         if (busError) throw busError;
-        return { exists, head: undefined, onSourceBus };
+        return {
+          exists,
+          head: undefined,
+          onSourceBus,
+          org: contentOrg,
+          site: contentSite,
+        };
       },
     },
   });
@@ -247,6 +259,37 @@ describe('writing to the store that holds the site', () => {
       );
 
       assert.strictEqual(seen.legacy[0].url, 'https://admin.da.live/source/org/site/folder/content.html');
+    });
+
+    it('writes shared content to the DA folder named by the lookup', async () => {
+      const { seen } = await post(
+        { contentOrg: 'acme', contentSite: 'first' },
+        'https://main--second--acme.ue.da.live/folder/content',
+      );
+
+      assert.strictEqual(
+        seen.legacy[0].url,
+        'https://admin.da.live/source/acme/first/folder/content.html',
+      );
+    });
+
+    it('restores shared-folder picture URLs with the folder named by the lookup', async () => {
+      const { daSourcePost, env, seen } = await build({
+        contentOrg: 'acme',
+        contentSite: 'first',
+      });
+      const req = uePost(
+        'https://main--second--acme.ue.da.live/folder/content',
+        '<body><main><img src="/media/x.jpg"></main></body>',
+      );
+
+      await daSourcePost({ req, env, daCtx: getDaCtx(req) });
+
+      const data = seen.legacy[0].form.get('data');
+      assert.strictEqual(
+        await data.text(),
+        '<body><main><img src="https://content.da.live/acme/first/media/x.jpg"></main></body>',
+      );
     });
 
     it('strips the UE data attributes before the store sees them', async () => {

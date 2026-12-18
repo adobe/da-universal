@@ -96,7 +96,12 @@ describe('getSiteConfig', () => {
       stubFetch(onBus);
 
       assert.deepStrictEqual(await getSiteConfig(env, daCtx()), {
-        exists: true, head: HEAD, onSourceBus: true,
+        exists: true,
+        code: { owner: undefined, repo: undefined },
+        head: HEAD,
+        onSourceBus: true,
+        org: 'org',
+        site: 'site',
       });
     });
 
@@ -152,6 +157,68 @@ describe('getSiteConfig', () => {
     });
   });
 
+  describe('where the documents are in DA', () => {
+    it('uses the folder named by a DA content url with a trailing slash', async () => {
+      stubFetch(() => config({
+        contentSource: { type: 'markup', url: 'https://content.da.live/acme/first/' },
+      }));
+
+      const { org, site } = await getSiteConfig(env, daCtx({ org: 'acme', site: 'second' }));
+
+      assert.deepStrictEqual({ org, site }, { org: 'acme', site: 'first' });
+    });
+
+    it('uses the folder named by a DA content url without a trailing slash', async () => {
+      stubFetch(() => config({
+        contentSource: { type: 'markup', url: 'https://content.da.live/acme/first' },
+      }));
+
+      const { org, site } = await getSiteConfig(env, daCtx({ org: 'acme', site: 'second' }));
+
+      assert.deepStrictEqual({ org, site }, { org: 'acme', site: 'first' });
+    });
+
+    it('accepts case differences in the URL scheme and host', async () => {
+      stubFetch(() => config({
+        contentSource: { type: 'markup', url: 'HTTPS://CONTENT.DA.LIVE/acme/first/' },
+      }));
+
+      const { org, site } = await getSiteConfig(env, daCtx({ org: 'acme', site: 'second' }));
+
+      assert.deepStrictEqual({ org, site }, { org: 'acme', site: 'first' });
+    });
+
+    it('keeps an ordinary site in its own folder', async () => {
+      stubFetch(() => config({
+        contentSource: { type: 'markup', url: 'https://content.da.live/acme/first/' },
+      }));
+
+      const { org, site } = await getSiteConfig(env, daCtx({ org: 'acme', site: 'first' }));
+
+      assert.deepStrictEqual({ org, site }, { org: 'acme', site: 'first' });
+    });
+
+    [
+      ['another host', { type: 'markup', url: 'https://example.com/acme/first/' }],
+      ['http', { type: 'markup', url: 'http://content.da.live/acme/first/' }],
+      ['three path segments', { type: 'markup', url: 'https://content.da.live/acme/first/extra' }],
+      ['one path segment', { type: 'markup', url: 'https://content.da.live/acme/' }],
+      ['an upper-case letter', { type: 'markup', url: 'https://content.da.live/acme/First/' }],
+      ['a dot', { type: 'markup', url: 'https://content.da.live/acme/first.site/' }],
+      ['an empty url', { type: 'markup', url: '' }],
+      ['no content source', undefined],
+      ['a source-bus site', { type: 'sourcebus' }],
+    ].forEach(([what, contentSource]) => {
+      it(`uses the host folder for ${what}`, async () => {
+        stubFetch(() => config({ contentSource }));
+
+        const { org, site } = await getSiteConfig(env, daCtx({ org: 'acme', site: 'second' }));
+
+        assert.deepStrictEqual({ org, site }, { org: 'acme', site: 'second' });
+      });
+    });
+  });
+
   describe('when there is no such site', () => {
     it('answers no-site on a 404', async () => {
       stubFetch(() => new Response('', { status: 404 }));
@@ -184,7 +251,12 @@ describe('getSiteConfig', () => {
       stubFetch(() => config({ contentSource: undefined }));
 
       assert.deepStrictEqual(await getSiteConfig(env, daCtx()), {
-        exists: true, head: HEAD, onSourceBus: false,
+        exists: true,
+        code: { owner: undefined, repo: undefined },
+        head: HEAD,
+        onSourceBus: false,
+        org: 'org',
+        site: 'site',
       });
     });
 

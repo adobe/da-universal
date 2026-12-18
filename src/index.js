@@ -11,6 +11,8 @@
  */
 import { getDaCtx } from './utils/daCtx.js';
 import { isTrustedOrigin } from './utils/constants.js';
+import { readCreatorSetting } from './utils/creator.js';
+import { handleCreatorRequest, isCreatorRequest } from './routes/creator.js';
 import { isLoginSiteHost } from './utils/login-state.js';
 
 import getHandler from './handlers/get.js';
@@ -65,11 +67,28 @@ export default {
 
     const daCtx = getDaCtx(req);
 
+    // when CREATOR_LLM is set and it or the secret is not usable (a missing secret too), or the
+    // sites setting is not a string or has an unusable entry, one line names the setting and the
+    // reason, not its value, for each request that reaches this point
+    const { sites, setting, unusable } = readCreatorSetting(env);
+    if (unusable) {
+      let effect = 'it is not used by the creator';
+      if (setting === 'CREATOR_SITES') {
+        effect = sites
+          ? 'the unusable entry is ignored by the creator'
+          : 'the setting is not used by the creator, which is on for no site';
+      }
+      console.error(`${setting} ${unusable}, so ${effect}`);
+    }
+
     let resp;
     try {
       switch (req.method) {
         case 'OPTIONS':
-          resp = await optionsHandler({ req });
+          // the creator's addresses refuse every method but GET and POST, a preflight too
+          resp = isCreatorRequest({ env, daCtx })
+            ? await handleCreatorRequest({ req, env, daCtx })
+            : await optionsHandler({ req });
           break;
         case 'HEAD':
           resp = await headHandler({ req, env, daCtx });
@@ -81,7 +100,9 @@ export default {
           resp = await postHandlers({ req, env, daCtx });
           break;
         default:
-          resp = unknownHandler();
+          resp = isCreatorRequest({ env, daCtx })
+            ? await handleCreatorRequest({ req, env, daCtx })
+            : unknownHandler();
       }
     } catch (e) {
       console.error(`500 ${req.method} ${url.pathname}: ${e.name}: ${e.message}`, e);
