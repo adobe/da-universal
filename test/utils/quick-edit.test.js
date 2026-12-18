@@ -248,6 +248,59 @@ describe('quick-edit head injection', () => {
       assert.ok(!html.includes('scripts.js'));
       assert.ok(select('head script[src$="/quick-edit-init.js"]', fromHtml(html)));
     });
+
+    it('loads the initializer from the requested da-nx branch', async () => {
+      const html = await quickEdit.buildQuickEditNotFoundResponse('splitscr').text();
+      assert.strictEqual(
+        select('head script[src$="/quick-edit-init.js"]', fromHtml(html)).properties.src,
+        'https://splitscr--da-nx--adobe.aem.live/nx/public/plugins/quick-edit/quick-edit-init.js',
+      );
+    });
+  });
+
+  describe('initializer origin', () => {
+    const INIT_PROD = 'https://da.live/nx/public/plugins/quick-edit/quick-edit-init.js';
+    const initSrc = (ref) => {
+      const tree = fromHtml('<html><head></head><body></body></html>');
+      quickEdit.applyQuickEditToDocument(tree, undefined, ref);
+      return select('head script[src$="/quick-edit-init.js"]', tree).properties.src;
+    };
+
+    [
+      ['splitscr', 'https://splitscr--da-nx--adobe.aem.live'],
+      ['main', 'https://main--da-nx--adobe.aem.live'],
+      ['fix-scroll-2', 'https://fix-scroll-2--da-nx--adobe.aem.live'],
+      ['SplitScr', 'https://splitscr--da-nx--adobe.aem.live'],
+      ['local', 'http://localhost:6456'],
+    ].forEach(([ref, origin]) => {
+      it(`loads the initializer from ${origin} for quick-edit=${ref}`, () => {
+        assert.strictEqual(initSrc(ref), `${origin}/nx/public/plugins/quick-edit/quick-edit-init.js`);
+      });
+    });
+
+    [
+      undefined,
+      null,
+      '',
+      'on',
+      'ON',
+      '{"detail":{"owner":"org","repo":"site"}}',
+      '%7B%22detail%22%3A%7B%7D%7D',
+      'a--b',
+      'x--evil--org',
+      '-main',
+      'main-',
+      'feat/scroll',
+      'feat_scroll',
+      'main.evil.example',
+      'https://evil.example',
+      'evil.example#',
+      'main ',
+    ].forEach((ref) => {
+      it(`loads the initializer from da.live for quick-edit=${JSON.stringify(ref)}`, () => {
+        assert.strictEqual(initSrc(ref), INIT_PROD);
+      });
+    });
   });
 });
 
