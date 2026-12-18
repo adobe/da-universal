@@ -16,6 +16,7 @@ import { describe, it, before } from 'mocha';
 import esmock from 'esmock';
 import { select, selectAll } from 'hast-util-select';
 import { fromHtml } from 'hast-util-from-html';
+import { toHtml } from 'hast-util-to-html';
 import applyCsp from '../../src/render/csp.js';
 
 describe('render compose', () => {
@@ -92,6 +93,34 @@ describe('render compose', () => {
     const body = '<header class="da-metadata"><p>Header content</p></header><main></main>';
     const html = serializeHtml(await composeHtml(daCtx, aemCtx, body, headHtml));
     assert.ok(html.includes('Header content'));
+  });
+
+  it('adds the empty header and footer the html pipeline renders when the body lacks them', async () => {
+    const bodyElements = (tree) => select('body', tree).children
+      .filter((node) => node.type === 'element').map((node) => node.tagName);
+    // migrated source stored as a full document, and an HLX6 save without header/footer
+    const migrated = await Promise.all([
+      '<html><head></head><body><main><div><p>Migrated</p></div></main></body></html>',
+      '<body>\n<main>\n  <div><p>Migrated</p></div>\n</main>\n</body>',
+    ].map((body) => composeHtml(daCtx, aemCtx, body, headHtml)));
+    for (const tree of migrated) {
+      assert.deepStrictEqual(bodyElements(tree), ['header', 'main', 'footer']);
+      assert.strictEqual(select('header', tree).children.length, 0);
+      assert.strictEqual(select('footer', tree).children.length, 0);
+      assert.ok(serializeHtml(tree).includes('Migrated'));
+    }
+
+    const partial = await composeHtml(daCtx, aemCtx, '<header><p>Nav</p></header><main></main>', headHtml);
+    assert.deepStrictEqual(bodyElements(partial), ['header', 'main', 'footer']);
+    assert.strictEqual(toHtml(select('header', partial)), '<header><p>Nav</p></header>');
+
+    const complete = await composeHtml(daCtx, aemCtx, '<header></header><main></main><footer><p>F</p></footer>', headHtml);
+    assert.deepStrictEqual(bodyElements(complete), ['header', 'main', 'footer']);
+    assert.strictEqual(toHtml(select('footer', complete)), '<footer><p>F</p></footer>');
+
+    // a body without <main> is left as stored
+    const fragment = await composeHtml(daCtx, aemCtx, '<div><p>content</p></div>', headHtml);
+    assert.deepStrictEqual(bodyElements(fragment), ['div']);
   });
 
   it('does not add any UE instrumentation', async () => {

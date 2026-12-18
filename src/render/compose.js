@@ -78,6 +78,20 @@ function injectMetadata(metadata, headNode) {
   });
 }
 
+/**
+ * Adds the empty `<header>` and `<footer>` the html pipeline always renders around `<main>`
+ * when the stored body lacks them (e.g. imported or migrated content); block loading in the
+ * site scripts expects both elements.
+ *
+ * @param {Object} bodyNode - The body node of the HTML document.
+ */
+function ensureHeaderAndFooter(bodyNode) {
+  const elements = bodyNode.children.filter((node) => node.type === 'element');
+  if (!elements.some((node) => node.tagName === 'main')) return;
+  if (!elements.some((node) => node.tagName === 'header')) bodyNode.children.unshift(h('header'));
+  if (!elements.some((node) => node.tagName === 'footer')) bodyNode.children.push(h('footer'));
+}
+
 function addHeadingIds(bodyNode) {
   const occurrences = new Map();
   selectAll('h1, h2, h3, h4, h5, h6', bodyNode).forEach((heading) => {
@@ -123,6 +137,7 @@ export async function composeHtml(daCtx, aemCtx, bodyHtmlStr, headHtmlStr) {
     (node) => !(node.tagName === 'div' && node.properties?.className?.includes('da-metadata')),
   );
   bodyNode.children = bodyTree.children;
+  ensureHeaderAndFooter(bodyNode);
 
   // fetch bulk metadata, extract metadata block from the body and merge them. the sheet is the
   // only thing here that leaves the worker, so it is the only step that names an upstream
