@@ -32,6 +32,7 @@ function withCorsHeaders(response, req) {
   }
   headers.set('Access-Control-Allow-Methods', 'GET, HEAD, POST, OPTIONS');
   headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type, x-site-token');
+  headers.append('Vary', 'Origin');
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
