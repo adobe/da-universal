@@ -10,6 +10,7 @@
  * governing permissions and limitations under the License.
  */
 import { daResp, get404 } from '../responses/index.js';
+import { handleCreatorRequest, isCreatorRequest } from '../routes/creator.js';
 import { daSourcePost } from '../routes/da-admin.js';
 import {
   LOGIN_ACK_PATH, LOGIN_PATH, beginLogin, isLoginEnabled, siteAck,
@@ -34,6 +35,9 @@ export default async function postHandler({ req, env, daCtx }) {
     // the token from the login host, never a write to the content store
     if (daCtx.path === LOGIN_ACK_PATH) return siteAck({ req, env, daCtx });
   }
+
+  // when its settings enable this named site, the creator's addresses are its own
+  if (isCreatorRequest({ env, daCtx })) return handleCreatorRequest({ req, env, daCtx });
 
   if (!daCtx.site) return get404();
 

@@ -10,8 +10,12 @@
  * governing permissions and limitations under the License.
  */
 
+import { CREATOR_SITE_SUFFIX } from '../utils/constants.js';
+
 const TIMEOUT_MS = 5 * 1000;
 const NO_SITE = { exists: false, head: undefined, onSourceBus: false };
+const DA_CONTENT_ORIGIN = /^https:\/\/content\.da\.live(\/.*)$/i;
+const DA_CONTENT_PATH = /^\/([a-z0-9-]+)\/([a-z0-9-]+)\/?$/;
 
 /**
  * Asks the config service whether a site exists, what its head.html is and which store holds it.
@@ -26,7 +30,14 @@ const NO_SITE = { exists: false, head: undefined, onSourceBus: false };
  * @param {Object} env worker env. `HLX_CONFIG_SERVICE` is where the lookup goes,
  * `HLX_CONFIG_SERVICE_TOKEN` authorizes it and `AEM_API` is the source bus
  * @param {Object} daCtx
- * @returns {Promise<{exists: boolean, head: string|undefined, onSourceBus: boolean}>}
+ * @returns {Promise<{
+ *   exists: boolean,
+ *   code?: {owner: string|undefined, repo: string|undefined},
+ *   head: string|undefined,
+ *   onSourceBus: boolean,
+ *   org?: string,
+ *   site?: string,
+ * }>}
  */
 export default async function getSiteConfig(env, daCtx) {
   const { org, site, ref } = daCtx;
@@ -53,9 +64,29 @@ export default async function getSiteConfig(env, daCtx) {
   }
   if (!response.ok) throw new Error(`the config service answered ${response.status}`);
 
-  const { head, contentSource } = await response.json();
+  const {
+    owner, repo, head, contentSource,
+  } = await response.json();
   const onSourceBus = contentSource?.type === 'sourcebus'
     || Boolean(contentSource?.url?.startsWith(`${env.AEM_API}/`));
+  const daPath = typeof contentSource?.url === 'string'
+    ? DA_CONTENT_ORIGIN.exec(contentSource.url)?.[1]
+    : undefined;
+  const daContent = !onSourceBus && daPath ? DA_CONTENT_PATH.exec(daPath) : null;
+  // a site named `{name}-creator` reads the folder `{org}/{name}` of its own org when its content
+  // source names it; in every other case a site reads its own folder. Org and names are compared
+  // without regard to case
+  const ownOrg = org.toLowerCase();
+  const ownSite = site.toLowerCase();
+  const pageName = ownSite.endsWith(CREATOR_SITE_SUFFIX)
+    ? ownSite.slice(0, -CREATOR_SITE_SUFFIX.length)
+    : undefined;
+  const inOwnOrg = daContent?.[1] === ownOrg;
+  const readsPageSite = inOwnOrg && daContent[2] === pageName;
+  const namesOwnFolder = inOwnOrg && daContent[2] === ownSite;
+  if (daContent && !readsPageSite && !namesOwnFolder) {
+    console.warn(`${url} has a content source that names another site's folder, reading the site's own folder ${org}/${site}`);
+  }
   // a config that names no store is read as legacy
   if (!onSourceBus && !contentSource?.url) {
     console.warn(`${url} named no content source, reading ${org}/${site} as legacy`);
@@ -63,7 +94,13 @@ export default async function getSiteConfig(env, daCtx) {
 
   return {
     exists: true,
+    code: {
+      owner: typeof owner === 'string' && owner.length ? owner : undefined,
+      repo: typeof repo === 'string' && repo.length ? repo : undefined,
+    },
     head: head?.html,
     onSourceBus,
+    org: readsPageSite ? daContent[1] : org,
+    site: readsPageSite ? daContent[2] : site,
   };
 }

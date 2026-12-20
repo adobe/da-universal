@@ -12,12 +12,17 @@
 
 import { empty503, getRobots, head404 } from '../responses/index.js';
 import { handleAEMProxyRequest } from '../routes/aem-proxy.js';
+import { handleCreatorRequest, isCreatorRequest } from '../routes/creator.js';
 import { daSourceHead } from '../routes/da-admin.js';
 import { isSheetQuery } from '../utils/sheet.js';
 import { UpstreamError } from '../utils/upstream.js';
 
 export default async function headHandler({ req, env, daCtx }) {
   const { path } = daCtx;
+
+  // when its settings enable this named site, the creator's addresses are its own whatever
+  // their extension; it refuses a HEAD
+  if (isCreatorRequest({ env, daCtx })) return handleCreatorRequest({ req, env, daCtx });
 
   if (!daCtx.site) return head404();
   if (path.startsWith('/favicon.ico')) return head404();

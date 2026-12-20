@@ -12,6 +12,7 @@
 import { empty503, get404, getRobots } from '../responses/index.js';
 import { handleAEMProxyRequest } from '../routes/aem-proxy.js';
 import { getCookie } from '../routes/cookie.js';
+import { handleCreatorRequest, isCreatorRequest } from '../routes/creator.js';
 import { daSourceGet } from '../routes/da-admin.js';
 import {
   LOGIN_ACK_PATH, LOGIN_PATH, LOGOUT_PATH, confirmLogin, isLoginEnabled, logout, relayAck,
@@ -30,6 +31,10 @@ export default async function getHandler({ req, env, daCtx }) {
     if (path === LOGIN_ACK_PATH) return relayAck({ req, env });
     return get404();
   }
+
+  // when its settings enable this named site, the creator's addresses are its own whatever
+  // their extension
+  if (isCreatorRequest({ env, daCtx })) return handleCreatorRequest({ req, env, daCtx });
 
   if (!daCtx.site) return get404();
   if (path.startsWith('/favicon.ico')) return get404();

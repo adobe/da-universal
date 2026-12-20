@@ -49,6 +49,18 @@ const capturingErrors = async (run) => {
   return errors;
 };
 
+const capturingWarnings = async (run) => {
+  const warnings = [];
+  const saved = console.warn;
+  console.warn = (m) => warnings.push(m);
+  try {
+    await run();
+  } finally {
+    console.warn = saved;
+  }
+  return warnings;
+};
+
 const config = (over = {}) => new Response(JSON.stringify({
   head: { html: HEAD },
   contentSource: { type: 'markup', url: 'https://content.da.live/org/site/' },
@@ -96,7 +108,12 @@ describe('getSiteConfig', () => {
       stubFetch(onBus);
 
       assert.deepStrictEqual(await getSiteConfig(env, daCtx()), {
-        exists: true, head: HEAD, onSourceBus: true,
+        exists: true,
+        code: { owner: undefined, repo: undefined },
+        head: HEAD,
+        onSourceBus: true,
+        org: 'org',
+        site: 'site',
       });
     });
 
@@ -152,6 +169,246 @@ describe('getSiteConfig', () => {
     });
   });
 
+  describe('where the documents are in DA', () => {
+    it('gives a -creator site the folder of its page site named by a DA content url with a trailing slash', async () => {
+      stubFetch(() => config({
+        contentSource: { type: 'markup', url: 'https://content.da.live/acme/first/' },
+      }));
+
+      const { org, site } = await getSiteConfig(env, daCtx({ org: 'acme', site: 'first-creator' }));
+
+      assert.deepStrictEqual({ org, site }, { org: 'acme', site: 'first' });
+    });
+
+    it('gives a -creator site the folder of its page site named by a DA content url without a trailing slash', async () => {
+      stubFetch(() => config({
+        contentSource: { type: 'markup', url: 'https://content.da.live/acme/first' },
+      }));
+
+      const { org, site } = await getSiteConfig(env, daCtx({ org: 'acme', site: 'first-creator' }));
+
+      assert.deepStrictEqual({ org, site }, { org: 'acme', site: 'first' });
+    });
+
+    it('accepts case differences in the URL scheme and host', async () => {
+      stubFetch(() => config({
+        contentSource: { type: 'markup', url: 'HTTPS://CONTENT.DA.LIVE/acme/first/' },
+      }));
+
+      const { org, site } = await getSiteConfig(env, daCtx({ org: 'acme', site: 'first-creator' }));
+
+      assert.deepStrictEqual({ org, site }, { org: 'acme', site: 'first' });
+    });
+
+    it('keeps a site of another name in its own folder when the source names another site of its org', async () => {
+      stubFetch(() => config({
+        contentSource: { type: 'markup', url: 'https://content.da.live/acme/first/' },
+      }));
+
+      let answer;
+      const warnings = await capturingWarnings(async () => {
+        answer = await getSiteConfig(env, daCtx({ org: 'acme', site: 'second' }));
+      });
+
+      assert.deepStrictEqual({ org: answer.org, site: answer.site }, { org: 'acme', site: 'second' });
+      assert.strictEqual(warnings.length, 1);
+      assert.match(warnings[0], /https:\/\/config\.aem\.page\/main--second--acme\/config\.json/);
+      assert.match(warnings[0], /another site's folder/);
+      assert.match(warnings[0], /own folder/);
+      assert.doesNotMatch(warnings[0], /content\.da\.live|acme\/first/);
+    });
+
+    it('gives a -creator site its own folder when the source names it', async () => {
+      stubFetch(() => config({
+        contentSource: { type: 'markup', url: 'https://content.da.live/acme/first-creator/' },
+      }));
+
+      let answer;
+      const warnings = await capturingWarnings(async () => {
+        answer = await getSiteConfig(env, daCtx({ org: 'acme', site: 'first-creator' }));
+      });
+
+      assert.deepStrictEqual(
+        { org: answer.org, site: answer.site },
+        { org: 'acme', site: 'first-creator' },
+      );
+      assert.deepStrictEqual(warnings, []);
+    });
+
+    it('gives x-creator-creator the folder of its page site x-creator', async () => {
+      stubFetch(() => config({
+        contentSource: { type: 'markup', url: 'https://content.da.live/acme/x-creator/' },
+      }));
+
+      let answer;
+      const warnings = await capturingWarnings(async () => {
+        answer = await getSiteConfig(env, daCtx({ org: 'acme', site: 'x-creator-creator' }));
+      });
+
+      assert.deepStrictEqual({ org: answer.org, site: answer.site }, { org: 'acme', site: 'x-creator' });
+      assert.deepStrictEqual(warnings, []);
+    });
+
+    it('keeps x-creator-creator in its own folder when the source names x', async () => {
+      stubFetch(() => config({
+        contentSource: { type: 'markup', url: 'https://content.da.live/acme/x/' },
+      }));
+
+      let answer;
+      const warnings = await capturingWarnings(async () => {
+        answer = await getSiteConfig(env, daCtx({ org: 'acme', site: 'x-creator-creator' }));
+      });
+
+      assert.deepStrictEqual(
+        { org: answer.org, site: answer.site },
+        { org: 'acme', site: 'x-creator-creator' },
+      );
+      assert.strictEqual(warnings.length, 1);
+    });
+
+    it('keeps -creator in its own folder when the source names another site of its org', async () => {
+      stubFetch(() => config({
+        contentSource: { type: 'markup', url: 'https://content.da.live/acme/x/' },
+      }));
+
+      let answer;
+      const warnings = await capturingWarnings(async () => {
+        answer = await getSiteConfig(env, daCtx({ org: 'acme', site: '-creator' }));
+      });
+
+      assert.deepStrictEqual(
+        { org: answer.org, site: answer.site },
+        { org: 'acme', site: '-creator' },
+      );
+      assert.strictEqual(warnings.length, 1);
+    });
+
+    it('keeps xcreator in its own folder when the source names x', async () => {
+      stubFetch(() => config({
+        contentSource: { type: 'markup', url: 'https://content.da.live/acme/x/' },
+      }));
+
+      let answer;
+      const warnings = await capturingWarnings(async () => {
+        answer = await getSiteConfig(env, daCtx({ org: 'acme', site: 'xcreator' }));
+      });
+
+      assert.deepStrictEqual(
+        { org: answer.org, site: answer.site },
+        { org: 'acme', site: 'xcreator' },
+      );
+      assert.strictEqual(warnings.length, 1);
+    });
+
+    it('gives a -creator site its page site folder on another ref', async () => {
+      stubFetch(() => config({
+        contentSource: { type: 'markup', url: 'https://content.da.live/acme/first/' },
+      }));
+
+      const { org, site } = await getSiteConfig(
+        env,
+        daCtx({ org: 'acme', site: 'first-creator', ref: 'feature' }),
+      );
+
+      assert.deepStrictEqual({ org, site }, { org: 'acme', site: 'first' });
+    });
+
+    it('keeps an ordinary site in its own folder', async () => {
+      stubFetch(() => config({
+        contentSource: { type: 'markup', url: 'https://content.da.live/acme/first/' },
+      }));
+
+      const { org, site } = await getSiteConfig(env, daCtx({ org: 'acme', site: 'first' }));
+
+      assert.deepStrictEqual({ org, site }, { org: 'acme', site: 'first' });
+    });
+
+    [
+      ['an ordinary site in its own folder', { org: 'acme', site: 'first' }],
+      [
+        'an ordinary site in its own folder typed in another case',
+        { org: 'Acme', site: 'First' },
+        { org: 'Acme', site: 'First' },
+      ],
+      ['a -creator site that reads its page site\'s folder', { org: 'acme', site: 'first-creator' }],
+    ].forEach(([what, asked, expected]) => {
+      it(`does not warn for ${what}`, async () => {
+        stubFetch(() => config({
+          contentSource: { type: 'markup', url: 'https://content.da.live/acme/first/' },
+        }));
+
+        let answer;
+        const warnings = await capturingWarnings(async () => {
+          answer = await getSiteConfig(env, daCtx(asked));
+        });
+
+        assert.deepStrictEqual(warnings, []);
+        if (expected) {
+          assert.deepStrictEqual({ org: answer.org, site: answer.site }, expected);
+        }
+      });
+    });
+
+    it('gives a -creator site its page site\'s folder when org and site are typed in another case', async () => {
+      stubFetch(() => config({
+        contentSource: { type: 'markup', url: 'https://content.da.live/acme/first/' },
+      }));
+
+      const { org, site } = await getSiteConfig(
+        env,
+        daCtx({ org: 'Acme', site: 'First-Creator' }),
+      );
+
+      assert.deepStrictEqual({ org, site }, { org: 'acme', site: 'first' });
+    });
+
+    [
+      ['a site of another name', 'second'],
+      ['a -creator site', 'first-creator'],
+    ].forEach(([what, askedSite]) => {
+      it(`keeps ${what} in its own folder when the source names a folder of another org`, async () => {
+        stubFetch(() => config({
+          contentSource: { type: 'markup', url: 'https://content.da.live/other/first/' },
+        }));
+
+        let answer;
+        const warnings = await capturingWarnings(async () => {
+          answer = await getSiteConfig(env, daCtx({ org: 'acme', site: askedSite }));
+        });
+
+        assert.deepStrictEqual(
+          { org: answer.org, site: answer.site },
+          { org: 'acme', site: askedSite },
+        );
+        assert.strictEqual(warnings.length, 1);
+        assert.ok(warnings[0].includes(`https://config.aem.page/main--${askedSite}--acme/config.json`));
+        assert.match(warnings[0], /another site's folder/);
+        assert.match(warnings[0], /own folder/);
+        assert.doesNotMatch(warnings[0], /content\.da\.live|\bother\b/);
+      });
+    });
+
+    [
+      ['another host', { type: 'markup', url: 'https://example.com/acme/first/' }],
+      ['http', { type: 'markup', url: 'http://content.da.live/acme/first/' }],
+      ['three path segments', { type: 'markup', url: 'https://content.da.live/acme/first/extra' }],
+      ['one path segment', { type: 'markup', url: 'https://content.da.live/acme/' }],
+      ['an upper-case letter', { type: 'markup', url: 'https://content.da.live/acme/First/' }],
+      ['a dot', { type: 'markup', url: 'https://content.da.live/acme/first.site/' }],
+      ['an empty url', { type: 'markup', url: '' }],
+      ['no content source', undefined],
+      ['a source-bus site', { type: 'sourcebus' }],
+    ].forEach(([what, contentSource]) => {
+      it(`uses the host folder for ${what}`, async () => {
+        stubFetch(() => config({ contentSource }));
+
+        const { org, site } = await getSiteConfig(env, daCtx({ org: 'acme', site: 'first-creator' }));
+
+        assert.deepStrictEqual({ org, site }, { org: 'acme', site: 'first-creator' });
+      });
+    });
+  });
+
   describe('when there is no such site', () => {
     it('answers no-site on a 404', async () => {
       stubFetch(() => new Response('', { status: 404 }));
@@ -184,7 +441,12 @@ describe('getSiteConfig', () => {
       stubFetch(() => config({ contentSource: undefined }));
 
       assert.deepStrictEqual(await getSiteConfig(env, daCtx()), {
-        exists: true, head: HEAD, onSourceBus: false,
+        exists: true,
+        code: { owner: undefined, repo: undefined },
+        head: HEAD,
+        onSourceBus: false,
+        org: 'org',
+        site: 'site',
       });
     });
 
