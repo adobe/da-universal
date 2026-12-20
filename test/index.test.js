@@ -624,6 +624,17 @@ describe('worker fetch handler', () => {
         { CREATOR_LLM: 'http://creator.example', CREATOR_LLM_SECRET: SECRET },
         { setting: 'CREATOR_LLM', reason: /https:/, hidden: /creator\.example/ },
       ],
+      ...[
+        ['an array with an https address', ['https://service.example'], /service\.example/],
+        ['an array with a local http address', ['http://localhost:4330'], /localhost|4330/],
+        ['the number 123', 123, /123/],
+        ['true', true, /true/],
+        ['an object', {}, /\{\}|object Object/],
+      ].map(([what, value, hidden]) => [
+        `with a service setting that is ${what}`,
+        { CREATOR_LLM: value, CREATOR_LLM_SECRET: SECRET, CREATOR_SITES: '*' },
+        { setting: 'CREATOR_LLM', reason: /not a string/, hidden },
+      ]),
       [
         'without the secret setting',
         { CREATOR_LLM: 'http://localhost:4330' },
@@ -654,6 +665,17 @@ describe('worker fetch handler', () => {
         { CREATOR_LLM: 'http://localhost:4330', CREATOR_LLM_SECRET: 'made-up-forward-secret-00000000é' },
         { setting: 'CREATOR_LLM_SECRET', reason: /character it cannot have/, hidden: /made-up|00000000|é/ },
       ],
+      ...[
+        ['the number 123', 123, /123/],
+        ['a number of 40 digits', JSON.parse('1234567890123456789012345678901234567890'), /1\.23|e\+39/],
+        ['true', true, /true/],
+        ['an object', {}, /\{\}|object Object/],
+        ['an array', ['a'], /\["a"\]/],
+      ].map(([what, value, hidden]) => [
+        `with a secret that is ${what}`,
+        { CREATOR_LLM: 'http://localhost:4330', CREATOR_LLM_SECRET: value, CREATOR_SITES: '*' },
+        { setting: 'CREATOR_LLM_SECRET', reason: /not a string/, hidden },
+      ]),
       [
         'without the sites setting',
         { CREATOR_LLM: 'http://localhost:4330', CREATOR_LLM_SECRET: SECRET },

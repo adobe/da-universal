@@ -58,10 +58,11 @@ function readCreatorSites(value) {
 
 /**
  * Reads the creator's service, forwarding secret and enabled sites. The service is not used when
- * its address is not https:, except for http: on this computer, or when it has a query or a
- * fragment, even an empty one, a user name or a password.
- * The secret is not used when it is missing, shorter than 32 characters, longer than 256, or has a
- * character outside its grammar. A site entry is not used unless it is *, org/* or org/site.
+ * its setting is not a string, when its address is not https:, except for http: on this computer,
+ * or when it has a query or a fragment, even an empty one, a user name or a password.
+ * The secret is not used when it is missing, not a string, shorter than 32 characters, longer than
+ * 256, or has a character outside its grammar. A site entry is not used unless it is *, org/* or
+ * org/site.
  * @param {object} env
  * @returns {{
  *   service?: URL,
@@ -73,10 +74,14 @@ function readCreatorSites(value) {
  * repeating its value; neither when the service is not set
  */
 export function readCreatorSetting(env) {
-  if (!env?.CREATOR_LLM) return {};
+  const service = env?.CREATOR_LLM;
+  if (!service) return {};
+  if (typeof service !== 'string') {
+    return { setting: 'CREATOR_LLM', unusable: 'is not a string' };
+  }
   let url;
   try {
-    url = new URL(env.CREATOR_LLM);
+    url = new URL(service);
   } catch (e) {
     if (!(e instanceof TypeError)) throw e;
     return { setting: 'CREATOR_LLM', unusable: 'is not an address' };
@@ -100,6 +105,9 @@ export function readCreatorSetting(env) {
 
   const secret = env.CREATOR_LLM_SECRET;
   if (!secret) return { setting: 'CREATOR_LLM_SECRET', unusable: 'is missing' };
+  if (typeof secret !== 'string') {
+    return { setting: 'CREATOR_LLM_SECRET', unusable: 'is not a string' };
+  }
   if (secret.length < 32) {
     return { setting: 'CREATOR_LLM_SECRET', unusable: 'is shorter than 32 characters' };
   }
@@ -189,7 +197,9 @@ export async function getCreatorSite(env, daCtx, pageSite) {
     && typeof creatorRepo === 'string' && creatorRepo.length
     && typeof pageOwner === 'string' && pageOwner.length
     && typeof pageRepo === 'string' && pageRepo.length
-    && (creatorOwner !== pageOwner || creatorRepo !== pageRepo)
+    // owner and repository are each compared without regard to case
+    && (creatorOwner.toLowerCase() !== pageOwner.toLowerCase()
+      || creatorRepo.toLowerCase() !== pageRepo.toLowerCase())
     && typeof config.head === 'string' && config.head.trim().length) {
     return creatorSite;
   }

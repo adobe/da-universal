@@ -158,6 +158,48 @@ const buildComposing = async (overrides = {}) => {
   return { ...mod, env, seen };
 };
 
+/**
+ * Builds the route with the site lookup, compose.js and metadata.js left real, so the folder the
+ * read goes to is the one the config service's `contentSource` names. `globalThis.fetch` answers
+ * the config service with that source and the preview host with an empty metadata sheet; the
+ * document comes over the service binding.
+ */
+const buildLookingUp = async (contentSource) => {
+  const seen = { fetched: [], legacy: [], warnings: [] };
+  globalThis.fetch = async (input) => {
+    const url = String(input.url ?? input);
+    seen.fetched.push(url);
+    if (url.startsWith('https://config.example/')) {
+      return new Response(JSON.stringify({ contentSource, head: { html: '' } }), { status: 200 });
+    }
+    return new Response('{"data":[]}', { status: 200 });
+  };
+  const env = {
+    DA_ADMIN: 'https://admin.da.live',
+    AEM_API: 'https://api.aem.live',
+    HLX_CONFIG_SERVICE: 'https://config.example',
+    HLX_CONFIG_SERVICE_TOKEN: 'token',
+    daadmin: {
+      fetch: async (input) => {
+        seen.legacy.push(input instanceof Request ? input.url : input.toString());
+        return new Response('<main>from da-admin</main>', { status: 200 });
+      },
+    },
+  };
+  const mod = await esmock('../../src/routes/da-admin.js', {});
+  const read = async (url) => {
+    const req = authedReq(url);
+    const { warn } = console;
+    console.warn = (m) => seen.warnings.push(m);
+    try {
+      return await mod.daSourceGet({ req, env, daCtx: getDaCtx(req) });
+    } finally {
+      console.warn = warn;
+    }
+  };
+  return { read, seen };
+};
+
 describe('when the lookup cannot say which store holds the site', () => {
   afterEach(() => {
     delete globalThis.fetch;
@@ -438,6 +480,35 @@ describe('reading from the store that holds the site', () => {
       );
       assert.match(html, /https:\/\/main--second--acme\.aem\.page\/scripts\/scripts\.js/);
       assert.ok(!html.includes('main--first--acme.aem.page'));
+    });
+
+    it('reads a folder of its own org that the config names', async () => {
+      const { read, seen } = await buildLookingUp({
+        type: 'markup', url: 'https://content.da.live/acme/first/',
+      });
+
+      const res = await read('https://main--second--acme.preview.da.live/folder/content');
+
+      assert.strictEqual(res.status, 200);
+      assert.deepStrictEqual(seen.legacy, [
+        'https://admin.da.live/source/acme/first/folder/content.html',
+      ]);
+      assert.deepStrictEqual(seen.warnings, []);
+    });
+
+    it('reads its own folder when the config names a folder of another org', async () => {
+      const { read, seen } = await buildLookingUp({
+        type: 'markup', url: 'https://content.da.live/other/first/',
+      });
+
+      const res = await read('https://main--second--acme.preview.da.live/folder/content');
+
+      assert.strictEqual(res.status, 200);
+      assert.deepStrictEqual(seen.legacy, [
+        'https://admin.da.live/source/acme/second/folder/content.html',
+      ]);
+      assert.ok(![...seen.legacy, ...seen.fetched].some((url) => url.includes('/source/other/')));
+      assert.strictEqual(seen.warnings.length, 1);
     });
 
     it('makes shared-folder pictures relative on either site host', async () => {
@@ -1571,7 +1642,7 @@ describe('the creator layer on a read', () => {
       const sharedContent = {
         exists: true,
         onSourceBus: false,
-        org: 'content-org',
+        org: 'org',
         site: 'content-site',
       };
       const { read } = await buildLayers({
@@ -1600,7 +1671,7 @@ describe('the creator layer on a read', () => {
       const sharedContent = {
         exists: true,
         onSourceBus: false,
-        org: 'content-org',
+        org: 'org',
         site: 'content-site',
       };
       const sites = {
@@ -1648,15 +1719,15 @@ describe('the creator layer on a read', () => {
 
     [
       ['reads another DA folder', {
-        exists: true, onSourceBus: false, org: 'another-org', site: 'another-site',
+        exists: true, onSourceBus: false, org: 'org', site: 'another-site',
       }],
       ['is on the source bus', {
-        exists: true, onSourceBus: true, org: 'content-org', site: 'content-site',
+        exists: true, onSourceBus: true, org: 'org', site: 'content-site',
       }],
     ].forEach(([condition, secondSite]) => {
       it(`uses the page site when the second site ${condition}`, async () => {
         const pageSite = {
-          exists: true, onSourceBus: false, org: 'content-org', site: 'content-site',
+          exists: true, onSourceBus: false, org: 'org', site: 'content-site',
         };
         const { read, seen } = await buildLayers({ site: pageSite, creatorSite: secondSite });
 

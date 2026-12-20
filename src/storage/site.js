@@ -71,6 +71,12 @@ export default async function getSiteConfig(env, daCtx) {
     ? DA_CONTENT_ORIGIN.exec(contentSource.url)?.[1]
     : undefined;
   const daContent = !onSourceBus && daPath ? DA_CONTENT_PATH.exec(daPath) : null;
+  // the folder the content source names is used only when its org is the site's org, compared
+  // without regard to case
+  const inOwnOrg = daContent?.[1] === org.toLowerCase();
+  if (daContent && !inOwnOrg) {
+    console.warn(`${url} has a content source that names a folder outside the site's org, reading the site's own folder ${org}/${site}`);
+  }
   // a config that names no store is read as legacy
   if (!onSourceBus && !contentSource?.url) {
     console.warn(`${url} named no content source, reading ${org}/${site} as legacy`);
@@ -84,7 +90,7 @@ export default async function getSiteConfig(env, daCtx) {
     },
     head: head?.html,
     onSourceBus,
-    org: daContent?.[1] ?? org,
-    site: daContent?.[2] ?? site,
+    org: inOwnOrg ? daContent[1] : org,
+    site: inOwnOrg ? daContent[2] : site,
   };
 }

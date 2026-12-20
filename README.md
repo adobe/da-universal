@@ -54,19 +54,19 @@ default environment, omit `--env stage`.
 
 The mode is on for a request only when the service and secret are usable, both the request's org
 and site are non-empty strings, and `CREATOR_SITES` names that page site. It is off when
-`CREATOR_LLM` is missing or is not usable: when it is not an `https:` address, except that
-`http:` is accepted for `localhost`, `127.0.0.1` and `[::1]`, or when it has a query or a
-fragment, even an empty one, a user name or a password. It is also off when
-`CREATOR_LLM_SECRET` is missing, shorter than 32 characters, longer than 256 characters, or has
-another character; and for every site when `CREATOR_SITES` is missing, empty or has no usable
-entry. An entry of another form is ignored. A service setting that is present but not usable, or
-a missing or unusable secret for a usable service, is logged with `console.error`. Only when the
-service and secret are usable are the sites setting's entries read; a line then says that an
-unusable string entry is ignored, or that a non-string setting is not used and the creator is on
-for no site. A line is written once for each request that reaches the handlers; not for
+`CREATOR_LLM` is missing, is not a string or is not an `https:` address, except that `http:` is
+accepted for `localhost`, `127.0.0.1` and `[::1]`, or when it has a query or a fragment, even an
+empty one, a user name or a password. It is also off when
+`CREATOR_LLM_SECRET` is missing, not a string, shorter than 32 characters, longer than 256
+characters, or has another character; and for every site when `CREATOR_SITES` is missing, empty or
+has no usable entry. An entry of another form is ignored. A service setting that is present but
+not usable, or a missing or unusable secret for a usable service, is logged with `console.error`.
+Only when the service and secret are usable are the sites setting's entries read; a line then says
+that an unusable string entry is ignored, or that a non-string setting is not used and the creator
+is on for no site. A line is written once for each request that reaches the handlers; not for
 `/favicon.ico`, `/robots.txt` and `/.rum/…`, which the worker answers before. No line repeats a
-setting's value. While the mode is off for a site, its requests are answered as with no creator setting:
-`?creator` changes nothing, and an address under `/.creator/` is read as any other.
+setting's value. While the mode is off for a site, its requests are answered as with no creator
+setting: `?creator` changes nothing, and an address under `/.creator/` is read as any other.
 
 The layer adds two classic scripts to the head, immediately before its first script that has a
 `src` or whose `type`, without surrounding blanks and without regard to case, is `module`, or at
@@ -85,15 +85,15 @@ second script loads the overlay from `/.creator/llm/overlay.js` with `defer`, so
 parsing and before deferred and module scripts that follow it and are not `async`. On localhost,
 these addresses start with `/{org}/{site}`. Its `data-auth` is `forwarded`.
 
-A site can provide a second site named `{site}-creator` for creator changes.
-On `main`, when the page's site does not use the source bus, the overlay uses the second site if it
-exists, does not use the source bus and reads the same DA folder as the page's site; both sites name
-the owner and repository of their code, and those pairs differ; and the second site has a
-`head.html` that is not empty. Otherwise the page's own site is used. If the lookup of the second
-site fails, the failure is logged as a warning and the page's own site is used. The overlay receives
-the second site's `aem.page` address for the current page.
-The rendered page, its head and code, and the creator service forward still belong to the original
-site. `CREATOR_SITES` is checked against that original page site, not the second site.
+A site can provide a second site named `{site}-creator` for creator changes. On `main`, when the
+page's site does not use the source bus, the overlay uses the second site if it exists, does not use
+the source bus and reads the same DA folder as the page's site; both sites name the owner and
+repository of their code, and those pairs differ when compared without regard to case; and the
+second site has a `head.html` that is not empty. Otherwise the page's own site is used. If the
+lookup of the second site fails, the failure is logged as a warning and the page's own site is used.
+The overlay receives the second site's `aem.page` address for the current page. The rendered page,
+its head and code, and the creator service forward still belong to the original site.
+`CREATOR_SITES` is checked against that original page site, not the second site.
 
 While the mode is on, every address under `/.creator/` belongs to the creator as the store
 reads it: first decoded, then lower-cased, then without empty segments. An address whose escapes
@@ -234,8 +234,10 @@ One read of config.aem.page, pipeline scope, answers existence, head.html and `c
 
 A site's documents are read from and saved to the DA folder named by its content source only when
 that source has the form `https://content.da.live/{org}/{site}`, with an optional trailing slash and
-only lower-case letters, digits and hyphens in the org and site. Any other source leaves the site's
-own `{org}/{site}` folder. This lets two sites share one content folder while keeping separate code.
+only lower-case letters, digits and hyphens in the org and site, and when that org is the site's own
+org, compared without regard to case. With any other source, a site that is not on the source bus
+keeps its own `{org}/{site}` folder. This lets two sites of one org share one content folder while
+keeping separate code.
 
 The config service needs a shared secret, so local development points at `dev/lookup-shim.js` instead. Add the org and site to its `SITES` table. A site missing from the table is answered 404. A source url on api.aem.live reads as source-bus, and the table ships one site of each kind, `org/site` and `org/sourcebus`, so both branches can be driven locally.
 

@@ -49,6 +49,18 @@ const capturingErrors = async (run) => {
   return errors;
 };
 
+const capturingWarnings = async (run) => {
+  const warnings = [];
+  const saved = console.warn;
+  console.warn = (m) => warnings.push(m);
+  try {
+    await run();
+  } finally {
+    console.warn = saved;
+  }
+  return warnings;
+};
+
 const config = (over = {}) => new Response(JSON.stringify({
   head: { html: HEAD },
   contentSource: { type: 'markup', url: 'https://content.da.live/org/site/' },
@@ -196,6 +208,51 @@ describe('getSiteConfig', () => {
       const { org, site } = await getSiteConfig(env, daCtx({ org: 'acme', site: 'first' }));
 
       assert.deepStrictEqual({ org, site }, { org: 'acme', site: 'first' });
+    });
+
+    [
+      ['an ordinary site in its own folder', 'first'],
+      ['a site that shares a folder of its own org', 'second'],
+    ].forEach(([what, askedSite]) => {
+      it(`does not warn for ${what}`, async () => {
+        stubFetch(() => config({
+          contentSource: { type: 'markup', url: 'https://content.da.live/acme/first/' },
+        }));
+
+        const warnings = await capturingWarnings(
+          () => getSiteConfig(env, daCtx({ org: 'acme', site: askedSite })),
+        );
+
+        assert.deepStrictEqual(warnings, []);
+      });
+    });
+
+    it('uses a folder of the site\'s org named in another case', async () => {
+      stubFetch(() => config({
+        contentSource: { type: 'markup', url: 'https://content.da.live/acme/first/' },
+      }));
+
+      const { org, site } = await getSiteConfig(env, daCtx({ org: 'Acme', site: 'second' }));
+
+      assert.deepStrictEqual({ org, site }, { org: 'acme', site: 'first' });
+    });
+
+    it('keeps a site in its own folder when the source names a folder of another org', async () => {
+      stubFetch(() => config({
+        contentSource: { type: 'markup', url: 'https://content.da.live/other/first/' },
+      }));
+
+      let answer;
+      const warnings = await capturingWarnings(async () => {
+        answer = await getSiteConfig(env, daCtx({ org: 'acme', site: 'second' }));
+      });
+
+      assert.deepStrictEqual({ org: answer.org, site: answer.site }, { org: 'acme', site: 'second' });
+      assert.strictEqual(warnings.length, 1);
+      assert.match(warnings[0], /https:\/\/config\.aem\.page\/main--second--acme\/config\.json/);
+      assert.match(warnings[0], /outside the site's org/);
+      assert.match(warnings[0], /own folder/);
+      assert.doesNotMatch(warnings[0], /\bother\b|\bfirst\b|content\.da\.live/);
     });
 
     [

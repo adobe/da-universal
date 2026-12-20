@@ -18,6 +18,15 @@ const SERVICE = 'http://localhost:4330';
 const PAGE = 'https://main--site--org.preview.da.live';
 const AUTH = { authorization: 'Bearer t' };
 const SECRET = 'made-up-forward-secret-000000000';
+// secrets that are not strings, as a JSON value of a setting can be
+const NOT_A_STRING = [123, JSON.parse('1234567890123456789012345678901234567890'), true, {}, ['a']];
+const SERVICES_NOT_STRINGS = [
+  ['https://service.example'],
+  ['http://localhost:4330'],
+  123,
+  true,
+  {},
+];
 const LIMIT = 4 * 1024 * 1024;
 const ON = {
   CREATOR_LLM: SERVICE,
@@ -257,6 +266,12 @@ describe('the creator forward', () => {
       { CREATOR_LLM: `${SERVICE}/?key=1`, CREATOR_LLM_SECRET: SECRET },
       { CREATOR_LLM: SERVICE },
       { CREATOR_LLM: SERVICE, CREATOR_LLM_SECRET: 'made-up-forward-secret-00000000' },
+      ...SERVICES_NOT_STRINGS.map((value) => ({
+        CREATOR_LLM: value, CREATOR_LLM_SECRET: SECRET, CREATOR_SITES: '*',
+      })),
+      ...NOT_A_STRING.map((value) => ({
+        CREATOR_LLM: SERVICE, CREATOR_LLM_SECRET: value, CREATOR_SITES: '*',
+      })),
       { CREATOR_LLM: SERVICE, CREATOR_LLM_SECRET: SECRET },
       { CREATOR_LLM: SERVICE, CREATOR_LLM_SECRET: SECRET, CREATOR_SITES: '' },
       { CREATOR_LLM: SERVICE, CREATOR_LLM_SECRET: SECRET, CREATOR_SITES: 'other/site' },

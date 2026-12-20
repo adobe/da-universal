@@ -17,6 +17,7 @@ import { toHtml } from 'hast-util-to-html';
 import { select, selectAll } from 'hast-util-select';
 import { getDaCtx } from '../../src/utils/daCtx.js';
 import { getAemCtx } from '../../src/utils/aemCtx.js';
+import getSiteConfig from '../../src/storage/site.js';
 import * as creator from '../../src/utils/creator.js';
 
 const PAGE = 'https://main--mysite--myorg.aem.page/products/';
@@ -172,6 +173,52 @@ describe('creator layer', () => {
         assert.strictEqual(setting.setting, 'CREATOR_LLM_SECRET');
         assert.match(setting.unusable, reason);
         if (value) assert.ok(!setting.unusable.includes(value));
+      });
+    });
+
+    [
+      ['the number 123', 123],
+      ['a number of 40 digits', JSON.parse('1234567890123456789012345678901234567890')],
+      ['true', true],
+      ['an object', {}],
+      ['an array', ['a']],
+    ].forEach(([what, value]) => {
+      it(`does not use a secret that is ${what}, and says it is not a string without repeating it`, () => {
+        const env = {
+          CREATOR_LLM: 'http://localhost:4330',
+          CREATOR_LLM_SECRET: value,
+          CREATOR_SITES: '*',
+        };
+        const setting = creator.readCreatorSetting(env);
+
+        assert.strictEqual(setting.service, undefined);
+        assert.strictEqual(setting.secret, undefined);
+        assert.strictEqual(setting.setting, 'CREATOR_LLM_SECRET');
+        assert.match(setting.unusable, /not a string/);
+        assert.ok(!setting.unusable.includes(JSON.stringify(value)));
+        assert.strictEqual(creator.isCreatorEnabled(env, { org: 'myorg', site: 'mysite' }), false);
+      });
+    });
+
+    [
+      ['an array with an https address', ['https://service.example']],
+      ['an array with a local http address', ['http://localhost:4330']],
+      ['the number 123', 123],
+      ['true', true],
+      ['an object', {}],
+    ].forEach(([what, value]) => {
+      it(`does not use a service that is ${what}, and says it is not a string without repeating it`, () => {
+        const env = {
+          CREATOR_LLM: value,
+          CREATOR_LLM_SECRET: SECRET,
+          CREATOR_SITES: '*',
+        };
+
+        assert.deepStrictEqual(creator.readCreatorSetting(env), {
+          setting: 'CREATOR_LLM',
+          unusable: 'is not a string',
+        });
+        assert.strictEqual(creator.isCreatorEnabled(env, { org: 'myorg', site: 'mysite' }), false);
       });
     });
 
@@ -535,16 +582,19 @@ describe('creator layer', () => {
     const pageSite = {
       exists: true,
       onSourceBus: false,
-      org: 'content-org',
+      org: 'org',
       site: 'content-site',
       code: { owner: 'page-owner', repo: 'page-repo' },
     };
     const ownSite = { org: 'org', site: 'site', ref: 'main' };
     const creatorSite = { org: 'org', site: 'site-creator', ref: 'main' };
-    const config = (contentSource) => new Response(JSON.stringify({
+    const config = (
       contentSource,
-      owner: 'creator-owner',
-      repo: 'creator-repo',
+      { owner = 'creator-owner', repo = 'creator-repo' } = {},
+    ) => new Response(JSON.stringify({
+      contentSource,
+      owner,
+      repo,
       head: { html: '<head></head>' },
     }), {
       status: 200,
@@ -563,7 +613,7 @@ describe('creator layer', () => {
         );
         return config({
           type: 'markup',
-          url: 'https://content.da.live/content-org/content-site',
+          url: 'https://content.da.live/org/content-site',
         });
       };
 
@@ -576,18 +626,85 @@ describe('creator layer', () => {
       ['does not exist', () => new Response('', { status: 404 }), pageSite],
       ['reads another DA folder', () => config({
         type: 'markup',
-        url: 'https://content.da.live/another-org/another-site',
+        url: 'https://content.da.live/org/another-site',
       }), pageSite],
       ['is on the source bus', () => config({ type: 'sourcebus' }), pageSite],
       ['shares a DA folder with a page on the source bus', () => config({
         type: 'markup',
-        url: 'https://content.da.live/content-org/content-site',
+        url: 'https://content.da.live/org/content-site',
       }), { ...pageSite, onSourceBus: true }],
     ].forEach(([condition, answer, page]) => {
       it(`uses the page's own site when the second site ${condition}`, async () => {
         globalThis.fetch = async () => answer();
 
         const actual = await creator.getCreatorSite?.(env, daCtx, page);
+
+        assert.deepStrictEqual(actual, ownSite);
+      });
+    });
+
+    [
+      [
+        'uses the page\'s own site when owner and repository differ only by case',
+        { owner: 'Adobe', repo: 'Project' },
+        { owner: 'adobe', repo: 'project' },
+        ownSite,
+      ],
+      [
+        'uses the page\'s own site when the repositories differ only by case',
+        { owner: 'adobe', repo: 'Project' },
+        { owner: 'adobe', repo: 'project' },
+        ownSite,
+      ],
+      [
+        'uses the second site when the owners differ only by case and the repositories differ',
+        { owner: 'Adobe', repo: 'Project' },
+        { owner: 'adobe', repo: 'other' },
+        creatorSite,
+      ],
+    ].forEach(([title, pageCode, creatorCode, expected]) => {
+      it(title, async () => {
+        globalThis.fetch = async () => config({
+          type: 'markup',
+          url: 'https://content.da.live/org/content-site',
+        }, creatorCode);
+
+        const actual = await creator.getCreatorSite(env, daCtx, { ...pageSite, code: pageCode });
+
+        assert.deepStrictEqual(actual, expected);
+      });
+    });
+
+    describe('when a content source names a folder of another org', () => {
+      // both sites are looked up as the route looks them up, and each answers its own config
+      const choose = async (pageSource, creatorSource) => {
+        globalThis.fetch = async (url) => (String(url).includes('--site-creator--')
+          ? config(creatorSource)
+          : config(pageSource, { owner: 'page-owner', repo: 'page-repo' }));
+        const { warn } = console;
+        console.warn = () => {};
+        try {
+          const page = await getSiteConfig(env, daCtx);
+          return await creator.getCreatorSite(env, daCtx, page);
+        } finally {
+          console.warn = warn;
+        }
+      };
+
+      it('does not use a second site whose source names a folder of another org', async () => {
+        const actual = await choose(
+          { type: 'markup', url: 'https://content.da.live/org/site/' },
+          { type: 'markup', url: 'https://content.da.live/other/first/' },
+        );
+
+        assert.deepStrictEqual(actual, ownSite);
+      });
+
+      it('does not use it when the page\'s site names the same folder of the other org', async () => {
+        const actual = await choose(
+          { type: 'markup', url: 'https://content.da.live/other/first/' },
+          { type: 'markup', url: 'https://content.da.live/other/first/' },
+        );
 
         assert.deepStrictEqual(actual, ownSite);
       });

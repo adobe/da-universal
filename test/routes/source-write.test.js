@@ -106,6 +106,49 @@ const post = async (opts, url = AT) => {
   return { res, seen };
 };
 
+/**
+ * Builds the route with the site lookup left real, so the folder a write goes to is the one the
+ * config service's `contentSource` names. `globalThis.fetch` answers the config service with that
+ * source and records anything else it is asked as the source bus.
+ */
+const buildLookingUp = async (contentSource) => {
+  const seen = { bus: [], legacy: [], warnings: [] };
+  globalThis.fetch = async (input, init) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    if (request.url.startsWith('https://config.example/')) {
+      return new Response(JSON.stringify({ contentSource }), { status: 200 });
+    }
+    seen.bus.push(request.url);
+    return new Response('', { status: 201 });
+  };
+  const env = {
+    DA_ADMIN: 'https://admin.da.live',
+    AEM_API: 'https://api.aem.live',
+    HLX_CONFIG_SERVICE: 'https://config.example',
+    HLX_CONFIG_SERVICE_TOKEN: 'token',
+    daadmin: {
+      fetch: async (input, init) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        const data = (await request.formData()).get('data');
+        seen.legacy.push({ url: request.url, document: await data.text() });
+        return new Response('', { status: 201 });
+      },
+    },
+  };
+  const { daSourcePost } = await esmock('../../src/routes/da-admin.js', {});
+  const write = async (url, html) => {
+    const req = uePost(url, html);
+    const { warn } = console;
+    console.warn = (m) => seen.warnings.push(m);
+    try {
+      return await daSourcePost({ req, env, daCtx: getDaCtx(req) });
+    } finally {
+      console.warn = warn;
+    }
+  };
+  return { write, seen };
+};
+
 describe('writing to the store that holds the site', () => {
   afterEach(() => {
     delete globalThis.fetch;
@@ -290,6 +333,43 @@ describe('writing to the store that holds the site', () => {
         await data.text(),
         '<body><main><img src="https://content.da.live/acme/first/media/x.jpg"></main></body>',
       );
+    });
+
+    it('writes to a folder of its own org that the config names', async () => {
+      const { write, seen } = await buildLookingUp({
+        type: 'markup', url: 'https://content.da.live/acme/first/',
+      });
+
+      const res = await write(
+        'https://main--second--acme.ue.da.live/folder/content',
+        '<body><main><img src="/media/x.jpg"></main></body>',
+      );
+
+      assert.strictEqual(res.status, 201);
+      assert.deepStrictEqual(seen.legacy, [{
+        url: 'https://admin.da.live/source/acme/first/folder/content.html',
+        document: '<body><main><img src="https://content.da.live/acme/first/media/x.jpg"></main></body>',
+      }]);
+      assert.deepStrictEqual(seen.warnings, []);
+    });
+
+    it('writes to its own folder when the config names a folder of another org', async () => {
+      const { write, seen } = await buildLookingUp({
+        type: 'markup', url: 'https://content.da.live/other/first/',
+      });
+
+      const res = await write(
+        'https://main--second--acme.ue.da.live/folder/content',
+        '<body><main><img src="/media/x.jpg"></main></body>',
+      );
+
+      assert.strictEqual(res.status, 201);
+      assert.deepStrictEqual(seen.legacy, [{
+        url: 'https://admin.da.live/source/acme/second/folder/content.html',
+        document: '<body><main><img src="https://content.da.live/acme/second/media/x.jpg"></main></body>',
+      }]);
+      assert.deepStrictEqual(seen.bus, []);
+      assert.strictEqual(seen.warnings.length, 1);
     });
 
     it('strips the UE data attributes before the store sees them', async () => {
