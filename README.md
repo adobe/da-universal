@@ -232,12 +232,13 @@ This worker performs all content operations via [da-admin](https://github.com/ad
 
 One read of config.aem.page, pipeline scope, answers existence, head.html and `contentSource`. Its type or url names the store.
 
-A site's documents are read from and saved to the DA folder named by its content source only when
-that source has the form `https://content.da.live/{org}/{site}`, with an optional trailing slash and
-only lower-case letters, digits and hyphens in the org and site, and when that org is the site's own
-org, compared without regard to case. With any other source, a site that is not on the source bus
-keeps its own `{org}/{site}` folder. This lets two sites of one org share one content folder while
-keeping separate code.
+A site named `{name}-creator` that is not on the source bus reads and saves its documents in the DA
+folder `{org}/{name}` when its content source names that folder in the form
+`https://content.da.live/{org}/{name}`, with an optional trailing slash and only lower-case letters,
+digits and hyphens in the org and the name, and that org is the site's own org. The org and the
+names are compared without regard to case. In every other case, a site that is not on the source
+bus keeps the folder of its own name, `{org}/{site}`, whatever its content source names. This lets
+a site and its `-creator` second site share one content folder while keeping separate code.
 
 The config service needs a shared secret, so local development points at `dev/lookup-shim.js` instead. Add the org and site to its `SITES` table. A site missing from the table is answered 404. A source url on api.aem.live reads as source-bus, and the table ships one site of each kind, `org/site` and `org/sourcebus`, so both branches can be driven locally.
 

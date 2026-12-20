@@ -13,6 +13,7 @@
 import { select } from 'hast-util-select';
 import { h } from 'hastscript';
 import getSiteConfig from '../storage/site.js';
+import { CREATOR_SITE_SUFFIX } from './constants.js';
 
 /** The path, after `/{org}/{site}` on localhost, under which the creator's service is reached. */
 export const CREATOR_API_PATH = '/.creator/llm';
@@ -175,7 +176,7 @@ export async function getCreatorSite(env, daCtx, pageSite) {
   const ownSite = { org: daCtx.org, site: daCtx.site, ref: daCtx.ref };
   if (daCtx.ref !== 'main' || pageSite.onSourceBus) return ownSite;
 
-  const creatorSite = { org: daCtx.org, site: `${daCtx.site}-creator`, ref: 'main' };
+  const creatorSite = { org: daCtx.org, site: `${daCtx.site}${CREATOR_SITE_SUFFIX}`, ref: 'main' };
   let config;
   try {
     config = await getSiteConfig(env, creatorSite);
@@ -191,8 +192,9 @@ export async function getCreatorSite(env, daCtx, pageSite) {
   const pageRepo = pageSite.code?.repo;
   if (config.exists
     && !config.onSourceBus
-    && config.org === pageSite.org
-    && config.site === pageSite.site
+    // the two folders are compared without regard to case
+    && config.org?.toLowerCase() === pageSite.org?.toLowerCase()
+    && config.site?.toLowerCase() === pageSite.site?.toLowerCase()
     && typeof creatorOwner === 'string' && creatorOwner.length
     && typeof creatorRepo === 'string' && creatorRepo.length
     && typeof pageOwner === 'string' && pageOwner.length

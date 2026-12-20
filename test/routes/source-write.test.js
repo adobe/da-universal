@@ -108,8 +108,8 @@ const post = async (opts, url = AT) => {
 
 /**
  * Builds the route with the site lookup left real, so the folder a write goes to is the one the
- * config service's `contentSource` names. `globalThis.fetch` answers the config service with that
- * source and records anything else it is asked as the source bus.
+ * lookup answers for the config service's `contentSource`. `globalThis.fetch` answers the config
+ * service with that source and records anything else it is asked as the source bus.
  */
 const buildLookingUp = async (contentSource) => {
   const seen = { bus: [], legacy: [], warnings: [] };
@@ -307,7 +307,7 @@ describe('writing to the store that holds the site', () => {
     it('writes shared content to the DA folder named by the lookup', async () => {
       const { seen } = await post(
         { contentOrg: 'acme', contentSite: 'first' },
-        'https://main--second--acme.ue.da.live/folder/content',
+        'https://main--first-creator--acme.ue.da.live/folder/content',
       );
 
       assert.strictEqual(
@@ -322,7 +322,7 @@ describe('writing to the store that holds the site', () => {
         contentSite: 'first',
       });
       const req = uePost(
-        'https://main--second--acme.ue.da.live/folder/content',
+        'https://main--first-creator--acme.ue.da.live/folder/content',
         '<body><main><img src="/media/x.jpg"></main></body>',
       );
 
@@ -335,13 +335,13 @@ describe('writing to the store that holds the site', () => {
       );
     });
 
-    it('writes to a folder of its own org that the config names', async () => {
+    it('writes to its page site\'s folder on a -creator site whose config names it', async () => {
       const { write, seen } = await buildLookingUp({
         type: 'markup', url: 'https://content.da.live/acme/first/',
       });
 
       const res = await write(
-        'https://main--second--acme.ue.da.live/folder/content',
+        'https://main--first-creator--acme.ue.da.live/folder/content',
         '<body><main><img src="/media/x.jpg"></main></body>',
       );
 
@@ -353,9 +353,9 @@ describe('writing to the store that holds the site', () => {
       assert.deepStrictEqual(seen.warnings, []);
     });
 
-    it('writes to its own folder when the config names a folder of another org', async () => {
+    it('writes to its own folder when the config names another site of its org', async () => {
       const { write, seen } = await buildLookingUp({
-        type: 'markup', url: 'https://content.da.live/other/first/',
+        type: 'markup', url: 'https://content.da.live/acme/first/',
       });
 
       const res = await write(
@@ -367,6 +367,25 @@ describe('writing to the store that holds the site', () => {
       assert.deepStrictEqual(seen.legacy, [{
         url: 'https://admin.da.live/source/acme/second/folder/content.html',
         document: '<body><main><img src="https://content.da.live/acme/second/media/x.jpg"></main></body>',
+      }]);
+      assert.deepStrictEqual(seen.bus, []);
+      assert.strictEqual(seen.warnings.length, 1);
+    });
+
+    it('writes to its own folder when the config names a folder of another org', async () => {
+      const { write, seen } = await buildLookingUp({
+        type: 'markup', url: 'https://content.da.live/other/first/',
+      });
+
+      const res = await write(
+        'https://main--first-creator--acme.ue.da.live/folder/content',
+        '<body><main><img src="/media/x.jpg"></main></body>',
+      );
+
+      assert.strictEqual(res.status, 201);
+      assert.deepStrictEqual(seen.legacy, [{
+        url: 'https://admin.da.live/source/acme/first-creator/folder/content.html',
+        document: '<body><main><img src="https://content.da.live/acme/first-creator/media/x.jpg"></main></body>',
       }]);
       assert.deepStrictEqual(seen.bus, []);
       assert.strictEqual(seen.warnings.length, 1);

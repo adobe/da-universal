@@ -160,11 +160,11 @@ const buildComposing = async (overrides = {}) => {
 
 /**
  * Builds the route with the site lookup, compose.js and metadata.js left real, so the folder the
- * read goes to is the one the config service's `contentSource` names. `globalThis.fetch` answers
- * the config service with that source and the preview host with an empty metadata sheet; the
- * document comes over the service binding.
+ * read goes to is the one the lookup answers for the config service's `contentSource`.
+ * `globalThis.fetch` answers the config service with that source and the preview host with an
+ * empty metadata sheet; `document` comes over the service binding.
  */
-const buildLookingUp = async (contentSource) => {
+const buildLookingUp = async (contentSource, document = '<main>from da-admin</main>') => {
   const seen = { fetched: [], legacy: [], warnings: [] };
   globalThis.fetch = async (input) => {
     const url = String(input.url ?? input);
@@ -182,7 +182,7 @@ const buildLookingUp = async (contentSource) => {
     daadmin: {
       fetch: async (input) => {
         seen.legacy.push(input instanceof Request ? input.url : input.toString());
-        return new Response('<main>from da-admin</main>', { status: 200 });
+        return new Response(document, { status: 200 });
       },
     },
   };
@@ -463,10 +463,10 @@ describe('reading from the store that holds the site', () => {
           onSourceBus: false,
           org: 'acme',
           site: 'first',
-          head: '<script src="https://main--second--acme.aem.page/scripts/scripts.js"></script>',
+          head: '<script src="https://main--first-creator--acme.aem.page/scripts/scripts.js"></script>',
         },
       });
-      const req = authedReq('https://main--second--acme.preview.da.live/folder/content');
+      const req = authedReq('https://main--first-creator--acme.preview.da.live/folder/content');
 
       const res = await daSourceGet({ req, env, daCtx: getDaCtx(req) });
       const html = await res.text();
@@ -476,18 +476,18 @@ describe('reading from the store that holds the site', () => {
       ]);
       assert.strictEqual(
         seen.metadata[0].url,
-        'https://main--second--acme.aem.page/metadata.json',
+        'https://main--first-creator--acme.aem.page/metadata.json',
       );
-      assert.match(html, /https:\/\/main--second--acme\.aem\.page\/scripts\/scripts\.js/);
+      assert.match(html, /https:\/\/main--first-creator--acme\.aem\.page\/scripts\/scripts\.js/);
       assert.ok(!html.includes('main--first--acme.aem.page'));
     });
 
-    it('reads a folder of its own org that the config names', async () => {
+    it('reads its page site\'s folder on a -creator site whose config names it', async () => {
       const { read, seen } = await buildLookingUp({
         type: 'markup', url: 'https://content.da.live/acme/first/',
       });
 
-      const res = await read('https://main--second--acme.preview.da.live/folder/content');
+      const res = await read('https://main--first-creator--acme.preview.da.live/folder/content');
 
       assert.strictEqual(res.status, 200);
       assert.deepStrictEqual(seen.legacy, [
@@ -496,16 +496,37 @@ describe('reading from the store that holds the site', () => {
       assert.deepStrictEqual(seen.warnings, []);
     });
 
+    it('reads its own folder when the config names another site of its org', async () => {
+      const { read, seen } = await buildLookingUp(
+        { type: 'markup', url: 'https://content.da.live/acme/first/' },
+        '<main><img src="https://content.da.live/acme/second/media/x.jpg">'
+          + '<img src="https://content.da.live/acme/first/media/y.jpg"></main>',
+      );
+
+      const res = await read('https://main--second--acme.preview.da.live/folder/content');
+      const images = (await res.text()).match(/<img[^>]+>/g);
+
+      assert.strictEqual(res.status, 200);
+      assert.deepStrictEqual(seen.legacy, [
+        'https://admin.da.live/source/acme/second/folder/content.html',
+      ]);
+      assert.deepStrictEqual(images, [
+        '<img src="/media/x.jpg" data-da-img-host="content.da.live">',
+        '<img src="https://content.da.live/acme/first/media/y.jpg">',
+      ]);
+      assert.strictEqual(seen.warnings.length, 1);
+    });
+
     it('reads its own folder when the config names a folder of another org', async () => {
       const { read, seen } = await buildLookingUp({
         type: 'markup', url: 'https://content.da.live/other/first/',
       });
 
-      const res = await read('https://main--second--acme.preview.da.live/folder/content');
+      const res = await read('https://main--first-creator--acme.preview.da.live/folder/content');
 
       assert.strictEqual(res.status, 200);
       assert.deepStrictEqual(seen.legacy, [
-        'https://admin.da.live/source/acme/second/folder/content.html',
+        'https://admin.da.live/source/acme/first-creator/folder/content.html',
       ]);
       assert.ok(![...seen.legacy, ...seen.fetched].some((url) => url.includes('/source/other/')));
       assert.strictEqual(seen.warnings.length, 1);
@@ -525,7 +546,7 @@ describe('reading from the store that holds the site', () => {
         },
       });
       const firstReq = authedReq('https://main--first--acme.preview.da.live/folder/content');
-      const secondReq = authedReq('https://main--second--acme.preview.da.live/folder/content');
+      const secondReq = authedReq('https://main--first-creator--acme.preview.da.live/folder/content');
 
       const firstHtml = await (await daSourceGet({
         req: firstReq,
@@ -1643,7 +1664,7 @@ describe('the creator layer on a read', () => {
         exists: true,
         onSourceBus: false,
         org: 'org',
-        site: 'content-site',
+        site: 'site',
       };
       const { read } = await buildLayers({
         site: { ...sharedContent, code: { owner: 'page-owner', repo: 'page-repo' } },
@@ -1672,7 +1693,7 @@ describe('the creator layer on a read', () => {
         exists: true,
         onSourceBus: false,
         org: 'org',
-        site: 'content-site',
+        site: 'site',
       };
       const sites = {
         site: { ...sharedContent, code: { owner: 'page-owner', repo: 'page-repo' } },
@@ -1719,15 +1740,30 @@ describe('the creator layer on a read', () => {
 
     [
       ['reads another DA folder', {
-        exists: true, onSourceBus: false, org: 'org', site: 'another-site',
+        exists: true,
+        onSourceBus: false,
+        org: 'org',
+        site: 'site-creator',
+        code: { owner: 'creator-owner', repo: 'creator-repo' },
+        head: '<head></head>',
       }],
       ['is on the source bus', {
-        exists: true, onSourceBus: true, org: 'org', site: 'content-site',
+        exists: true,
+        onSourceBus: true,
+        org: 'org',
+        site: 'site',
+        code: { owner: 'creator-owner', repo: 'creator-repo' },
+        head: '<head></head>',
       }],
     ].forEach(([condition, secondSite]) => {
       it(`uses the page site when the second site ${condition}`, async () => {
         const pageSite = {
-          exists: true, onSourceBus: false, org: 'org', site: 'content-site',
+          exists: true,
+          onSourceBus: false,
+          org: 'org',
+          site: 'site',
+          code: { owner: 'page-owner', repo: 'page-repo' },
+          head: '<head></head>',
         };
         const { read, seen } = await buildLayers({ site: pageSite, creatorSite: secondSite });
 

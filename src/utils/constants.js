@@ -84,3 +84,6 @@ export const SITE_COOKIE = '__Host-site_token';
 // TODO: remove once the unprefixed cookies have expired (auth_token lasts 84600s)
 export const LEGACY_AUTH_COOKIE = 'auth_token';
 export const LEGACY_SITE_COOKIE = 'site_token';
+
+/** The end of the name of a site's second site for creator changes, `{site}-creator`. */
+export const CREATOR_SITE_SUFFIX = '-creator';

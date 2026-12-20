@@ -583,7 +583,7 @@ describe('creator layer', () => {
       exists: true,
       onSourceBus: false,
       org: 'org',
-      site: 'content-site',
+      site: 'site',
       code: { owner: 'page-owner', repo: 'page-repo' },
     };
     const ownSite = { org: 'org', site: 'site', ref: 'main' };
@@ -613,7 +613,7 @@ describe('creator layer', () => {
         );
         return config({
           type: 'markup',
-          url: 'https://content.da.live/org/content-site',
+          url: 'https://content.da.live/org/site',
         });
       };
 
@@ -622,16 +622,32 @@ describe('creator layer', () => {
       assert.deepStrictEqual(actual, creatorSite);
     });
 
+    it('uses the second site when the page is typed in another case', async () => {
+      globalThis.fetch = async () => config({
+        type: 'markup',
+        url: 'https://content.da.live/org/site',
+      });
+      const typed = { org: 'Org', site: 'Site', ref: 'main' };
+
+      const actual = await creator.getCreatorSite(
+        env,
+        typed,
+        { ...pageSite, org: 'Org', site: 'Site' },
+      );
+
+      assert.deepStrictEqual(actual, { org: 'Org', site: 'Site-creator', ref: 'main' });
+    });
+
     [
       ['does not exist', () => new Response('', { status: 404 }), pageSite],
       ['reads another DA folder', () => config({
         type: 'markup',
-        url: 'https://content.da.live/org/another-site',
+        url: 'https://content.da.live/org/site-creator',
       }), pageSite],
       ['is on the source bus', () => config({ type: 'sourcebus' }), pageSite],
       ['shares a DA folder with a page on the source bus', () => config({
         type: 'markup',
-        url: 'https://content.da.live/org/content-site',
+        url: 'https://content.da.live/org/site',
       }), { ...pageSite, onSourceBus: true }],
     ].forEach(([condition, answer, page]) => {
       it(`uses the page's own site when the second site ${condition}`, async () => {
@@ -666,7 +682,7 @@ describe('creator layer', () => {
       it(title, async () => {
         globalThis.fetch = async () => config({
           type: 'markup',
-          url: 'https://content.da.live/org/content-site',
+          url: 'https://content.da.live/org/site',
         }, creatorCode);
 
         const actual = await creator.getCreatorSite(env, daCtx, { ...pageSite, code: pageCode });
@@ -675,8 +691,8 @@ describe('creator layer', () => {
       });
     });
 
-    describe('when a content source names a folder of another org', () => {
-      // both sites are looked up as the route looks them up, and each answers its own config
+    describe('with both sites looked up as the route looks them up', () => {
+      // each site answers its own config
       const choose = async (pageSource, creatorSource) => {
         globalThis.fetch = async (url) => (String(url).includes('--site-creator--')
           ? config(creatorSource)
@@ -690,6 +706,42 @@ describe('creator layer', () => {
           console.warn = warn;
         }
       };
+
+      it('uses the second site when its source names the page site\'s folder', async () => {
+        const actual = await choose(
+          { type: 'markup', url: 'https://content.da.live/org/site/' },
+          { type: 'markup', url: 'https://content.da.live/org/site/' },
+        );
+
+        assert.deepStrictEqual(actual, creatorSite);
+      });
+
+      it('uses the second site when the page site has no content source', async () => {
+        const actual = await choose(
+          undefined,
+          { type: 'markup', url: 'https://content.da.live/org/site/' },
+        );
+
+        assert.deepStrictEqual(actual, creatorSite);
+      });
+
+      it('uses the second site when the page site has a non-DA content source', async () => {
+        const actual = await choose(
+          { type: 'markup', url: 'https://example.com/org/site/' },
+          { type: 'markup', url: 'https://content.da.live/org/site/' },
+        );
+
+        assert.deepStrictEqual(actual, creatorSite);
+      });
+
+      it('does not use it when both sources name another site of the org', async () => {
+        const actual = await choose(
+          { type: 'markup', url: 'https://content.da.live/org/other/' },
+          { type: 'markup', url: 'https://content.da.live/org/other/' },
+        );
+
+        assert.deepStrictEqual(actual, ownSite);
+      });
 
       it('does not use a second site whose source names a folder of another org', async () => {
         const actual = await choose(

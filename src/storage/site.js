@@ -10,6 +10,8 @@
  * governing permissions and limitations under the License.
  */
 
+import { CREATOR_SITE_SUFFIX } from '../utils/constants.js';
+
 const TIMEOUT_MS = 5 * 1000;
 const NO_SITE = { exists: false, head: undefined, onSourceBus: false };
 const DA_CONTENT_ORIGIN = /^https:\/\/content\.da\.live(\/.*)$/i;
@@ -71,11 +73,19 @@ export default async function getSiteConfig(env, daCtx) {
     ? DA_CONTENT_ORIGIN.exec(contentSource.url)?.[1]
     : undefined;
   const daContent = !onSourceBus && daPath ? DA_CONTENT_PATH.exec(daPath) : null;
-  // the folder the content source names is used only when its org is the site's org, compared
+  // a site named `{name}-creator` reads the folder `{org}/{name}` of its own org when its content
+  // source names it; in every other case a site reads its own folder. Org and names are compared
   // without regard to case
-  const inOwnOrg = daContent?.[1] === org.toLowerCase();
-  if (daContent && !inOwnOrg) {
-    console.warn(`${url} has a content source that names a folder outside the site's org, reading the site's own folder ${org}/${site}`);
+  const ownOrg = org.toLowerCase();
+  const ownSite = site.toLowerCase();
+  const pageName = ownSite.endsWith(CREATOR_SITE_SUFFIX)
+    ? ownSite.slice(0, -CREATOR_SITE_SUFFIX.length)
+    : undefined;
+  const inOwnOrg = daContent?.[1] === ownOrg;
+  const readsPageSite = inOwnOrg && daContent[2] === pageName;
+  const namesOwnFolder = inOwnOrg && daContent[2] === ownSite;
+  if (daContent && !readsPageSite && !namesOwnFolder) {
+    console.warn(`${url} has a content source that names another site's folder, reading the site's own folder ${org}/${site}`);
   }
   // a config that names no store is read as legacy
   if (!onSourceBus && !contentSource?.url) {
@@ -90,7 +100,7 @@ export default async function getSiteConfig(env, daCtx) {
     },
     head: head?.html,
     onSourceBus,
-    org: inOwnOrg ? daContent[1] : org,
-    site: inOwnOrg ? daContent[2] : site,
+    org: readsPageSite ? daContent[1] : org,
+    site: readsPageSite ? daContent[2] : site,
   };
 }
