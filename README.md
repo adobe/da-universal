@@ -240,6 +240,10 @@ names are compared without regard to case. In every other case, a site that is n
 bus keeps the folder of its own name, `{org}/{site}`, whatever its content source names. This lets
 a site and its `-creator` second site share one content folder while keeping separate code.
 
+On stage, a content source may name `https://stage-content.da.live/{org}/{name}` in the same way
+(`DA_CONTENT` in `wrangler.toml`). Either host names only the folder: the documents always come from
+the environment's own DA, so stage reads and saves stage documents under both.
+
 The config service needs a shared secret, so local development points at `dev/lookup-shim.js` instead. Add the org and site to its `SITES` table. A site missing from the table is answered 404. A source url on api.aem.live reads as source-bus, and the table ships one site of each kind, `org/site` and `org/sourcebus`, so both branches can be driven locally.
 
 To run da-universal locally:

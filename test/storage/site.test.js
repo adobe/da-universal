@@ -200,6 +200,29 @@ describe('getSiteConfig', () => {
       assert.deepStrictEqual({ org, site }, { org: 'acme', site: 'first' });
     });
 
+    describe('with a stage content url', () => {
+      const STAGE_URL = 'https://stage-content.da.live/acme/first/';
+      const stageEnv = { ...env, DA_CONTENT: 'https://stage-content.da.live' };
+      const read = async (workerEnv, url) => {
+        stubFetch(() => config({ contentSource: { type: 'markup', url } }));
+        const { org, site } = await getSiteConfig(workerEnv, daCtx({ org: 'acme', site: 'first-creator' }));
+        return `${org}/${site}`;
+      };
+
+      it('gives a -creator site the folder of its page site where DA_CONTENT names that host', async () => {
+        assert.strictEqual(await read(stageEnv, STAGE_URL), 'acme/first');
+        assert.strictEqual(await read(stageEnv, 'https://content.da.live/acme/first/'), 'acme/first');
+      });
+
+      it('keeps the site in its own folder where DA_CONTENT is not set', async () => {
+        assert.strictEqual(await read(env, STAGE_URL), 'acme/first-creator');
+      });
+
+      it('takes no other host for it', async () => {
+        assert.strictEqual(await read(stageEnv, 'https://stage-content.da.live.example.com/acme/first/'), 'acme/first-creator');
+      });
+    });
+
     it('keeps a site of another name in its own folder when the source names another site of its org', async () => {
       stubFetch(() => config({
         contentSource: { type: 'markup', url: 'https://content.da.live/acme/first/' },

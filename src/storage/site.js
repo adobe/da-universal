@@ -14,8 +14,20 @@ import { CREATOR_SITE_SUFFIX } from '../utils/constants.js';
 
 const TIMEOUT_MS = 5 * 1000;
 const NO_SITE = { exists: false, head: undefined, onSourceBus: false };
-const DA_CONTENT_ORIGIN = /^https:\/\/content\.da\.live(\/.*)$/i;
+const DA_CONTENT_URL = /^(https:\/\/[^/]+)(\/.*)$/;
+const DA_CONTENT_ORIGIN = 'https://content.da.live';
 const DA_CONTENT_PATH = /^\/([a-z0-9-]+)\/([a-z0-9-]+)\/?$/;
+
+/**
+ * The path of a content source url in DA, or undefined when it is not one. An environment with a DA
+ * of its own names that content origin in `DA_CONTENT`; the production origin always counts, since
+ * a site has one config for every environment.
+ */
+function daContentPath(env, contentUrl) {
+  if (typeof contentUrl !== 'string') return undefined;
+  const [, origin, path] = DA_CONTENT_URL.exec(contentUrl.replace(/^https:\/\/[^/]+/i, (o) => o.toLowerCase())) ?? [];
+  return origin && [DA_CONTENT_ORIGIN, env.DA_CONTENT].includes(origin) ? path : undefined;
+}
 
 /**
  * Asks the config service whether a site exists, what its head.html is and which store holds it.
@@ -28,7 +40,8 @@ const DA_CONTENT_PATH = /^\/([a-z0-9-]+)\/([a-z0-9-]+)\/?$/;
  * that was never built exists and has no head.html, which is a 200 with an empty head.
  *
  * @param {Object} env worker env. `HLX_CONFIG_SERVICE` is where the lookup goes,
- * `HLX_CONFIG_SERVICE_TOKEN` authorizes it and `AEM_API` is the source bus
+ * `HLX_CONFIG_SERVICE_TOKEN` authorizes it, `AEM_API` is the source bus and `DA_CONTENT`, when set,
+ * is this environment's own DA content origin
  * @param {Object} daCtx
  * @returns {Promise<{
  *   exists: boolean,
@@ -69,9 +82,7 @@ export default async function getSiteConfig(env, daCtx) {
   } = await response.json();
   const onSourceBus = contentSource?.type === 'sourcebus'
     || Boolean(contentSource?.url?.startsWith(`${env.AEM_API}/`));
-  const daPath = typeof contentSource?.url === 'string'
-    ? DA_CONTENT_ORIGIN.exec(contentSource.url)?.[1]
-    : undefined;
+  const daPath = daContentPath(env, contentSource?.url);
   const daContent = !onSourceBus && daPath ? DA_CONTENT_PATH.exec(daPath) : null;
   // a site named `{name}-creator` reads the folder `{org}/{name}` of its own org when its content
   // source names it; in every other case a site reads its own folder. Org and names are compared
