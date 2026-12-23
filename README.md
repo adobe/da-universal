@@ -75,8 +75,7 @@ Preview sites don't use service workers. On a preview host, a request with `Serv
 script that unregisters itself, and JavaScript proxied from aem.page carries `Vary: Service-Worker`.
 
 `GET /.logout?path=/page` on the site expires `__Host-auth_token` and `__Host-site_token`, both the `/.login`
-cookies and the partitioned ones `/gimme_cookie` sets, as well as the legacy unprefixed `auth_token` and
-`site_token`, and redirects to the return path. It only signs out when the
+cookies and the partitioned ones `/gimme_cookie` sets, and redirects to the return path. It only signs out when the
 request comes from the site itself or is typed (`Sec-Fetch-Site` `same-origin` or `none`). A link from any
 other site, including other preview sites, shows a page with a sign-out link instead. `/.logout` is never
 used as the return path after `/.login`.
@@ -87,9 +86,7 @@ hosts and 403 pages get no link.
 A site can hold both the partitioned `/gimme_cookie` cookie and the `/.login` one. The worker reads the
 last `__Host-auth_token` and `__Host-site_token` the browser sends, which is the newest.
 
-The `__Host-` prefix binds these cookies to the exact host that sets them. Until the unprefixed
-`auth_token` and `site_token` cookies set before this change have expired, the worker falls back to them
-when no `__Host-` cookie is sent; a `__Host-` cookie always wins.
+The `__Host-` prefix binds these cookies to the exact host that sets them.
 
 Every preview site is the same site to the browser, so `SameSite=Lax` doesn't stop another preview site
 from posting with this site's cookies. A content `POST` is therefore accepted only when `Origin` is the

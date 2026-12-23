@@ -16,9 +16,7 @@ import {
   STATE_TTL_SECONDS, hashNonce, isLoginSiteHost, pkceChallenge, pkceVerifier,
   safePath, signState, siteAudience, verifyState,
 } from '../utils/login-state.js';
-import {
-  AUTH_COOKIE, LEGACY_AUTH_COOKIE, LEGACY_SITE_COOKIE, SITE_COOKIE,
-} from '../utils/constants.js';
+import { AUTH_COOKIE, SITE_COOKIE } from '../utils/constants.js';
 import { getLastCookie } from '../utils/cookies.js';
 
 export const LOGIN_PATH = '/.login';
@@ -328,11 +326,10 @@ export async function siteAck({ req, env, daCtx }) {
   if (siteTokenData) {
     cookies.push(siteTokenCookie(siteTokenData, { sameSite: 'Lax' }));
   } else {
-    // TODO: clear only SITE_COOKIE once the unprefixed cookies have expired
-    cookies.push(...[SITE_COOKIE, LEGACY_SITE_COOKIE].flatMap((name) => [
-      buildCookie(name, '', { sameSite: 'Lax', maxAge: 0 }),
-      buildCookie(name, '', { maxAge: 0 }),
-    ]));
+    cookies.push(
+      buildCookie(SITE_COOKIE, '', { sameSite: 'Lax', maxAge: 0 }),
+      buildCookie(SITE_COOKIE, '', { maxAge: 0 }),
+    );
   }
 
   return redirect(`${url.origin}${path}`, cookies, 303);
@@ -363,9 +360,7 @@ export function logout({ req, env }) {
   }
 
   // both the /.login cookies and the partitioned ones gimme_cookie sets, which this host also sees
-  // TODO: drop the legacy names once the unprefixed cookies have expired
-  const names = [AUTH_COOKIE, SITE_COOKIE, LEGACY_AUTH_COOKIE, LEGACY_SITE_COOKIE];
-  const cookies = names.flatMap((name) => [
+  const cookies = [AUTH_COOKIE, SITE_COOKIE].flatMap((name) => [
     buildCookie(name, '', { sameSite: 'Lax', maxAge: 0 }),
     buildCookie(name, '', { maxAge: 0 }),
   ]);

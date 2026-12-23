@@ -9,9 +9,7 @@
  * OF ANY KIND, either express or implied. See the License for the specific language
  * governing permissions and limitations under the License.
  */
-import {
-  AUTH_COOKIE, LEGACY_AUTH_COOKIE, LEGACY_SITE_COOKIE, SITE_COOKIE,
-} from './constants.js';
+import { AUTH_COOKIE, SITE_COOKIE } from './constants.js';
 import { getLastCookie } from './cookies.js';
 
 function getRefSiteOrgPath(hostname, pathname) {
@@ -49,8 +47,7 @@ function getAuthToken(req) {
     return req.headers.get('Authorization');
   }
 
-  // TODO: drop the legacy fallback once the unprefixed cookies have expired
-  const authToken = getLastCookie(req, AUTH_COOKIE) ?? getLastCookie(req, LEGACY_AUTH_COOKIE);
+  const authToken = getLastCookie(req, AUTH_COOKIE);
   return authToken ? `Bearer ${authToken}` : undefined;
 }
 
@@ -60,8 +57,7 @@ function getSiteToken(req) {
     return siteTokenHeader;
   }
 
-  // TODO: drop the legacy fallback once the unprefixed cookies have expired
-  const siteToken = getLastCookie(req, SITE_COOKIE) ?? getLastCookie(req, LEGACY_SITE_COOKIE);
+  const siteToken = getLastCookie(req, SITE_COOKIE);
   return siteToken ? `token ${siteToken}` : undefined;
 }
 
