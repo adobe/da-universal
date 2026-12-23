@@ -270,7 +270,7 @@ describe('DA context', () => {
 
     it('should prepend token to cookie value when falling back to cookie', () => {
       const req = new Request('https://main--site--org.ue.da.live/folder/content', {
-        headers: { Cookie: 'site_token=abc123' },
+        headers: { Cookie: '__Host-site_token=abc123' },
       });
       daCtx = getDaCtx(req);
       assert.strictEqual(daCtx.siteToken, 'token abc123');
@@ -280,7 +280,7 @@ describe('DA context', () => {
       const req = new Request('https://main--site--org.ue.da.live/folder/content', {
         headers: {
           'x-site-token': 'token from-header',
-          Cookie: 'site_token=from-cookie',
+          Cookie: '__Host-site_token=from-cookie',
         },
       });
       daCtx = getDaCtx(req);
@@ -293,9 +293,9 @@ describe('DA context', () => {
       assert.strictEqual(daCtx.siteToken, undefined);
     });
 
-    it('should use the last site_token when the browser sends two', () => {
+    it('should use the last __Host-site_token when the browser sends two', () => {
       const req = new Request('https://main--site--org.ue.da.live/folder/content', {
-        headers: { Cookie: 'site_token=older; x=1; site_token=newer' },
+        headers: { Cookie: '__Host-site_token=older; x=1; __Host-site_token=newer' },
       });
       daCtx = getDaCtx(req);
       assert.strictEqual(daCtx.siteToken, 'token newer');
@@ -305,32 +305,23 @@ describe('DA context', () => {
   describe('authToken', () => {
     const withCookie = (Cookie) => getDaCtx(new Request('https://main--site--org.ue.da.live/folder/content', { headers: { Cookie } }));
 
-    it('should use the last auth_token when the browser sends two', () => {
-      assert.strictEqual(withCookie('auth_token=older; auth_token=newer').authToken, 'Bearer newer');
+    it('should use the last __Host-auth_token when the browser sends two', () => {
+      assert.strictEqual(withCookie('__Host-auth_token=older; __Host-auth_token=newer').authToken, 'Bearer newer');
     });
 
-    it('should not read a cookie whose name only ends in auth_token', () => {
-      assert.strictEqual(withCookie('xauth_token=other').authToken, undefined);
-      assert.strictEqual(withCookie('auth_token=mine; xauth_token=other').authToken, 'Bearer mine');
-    });
-
-    it('should not read auth_token from a site_token value', () => {
-      assert.strictEqual(withCookie('site_token=auth_token=x').authToken, undefined);
-    });
-
-    it('should prefer __Host-auth_token over an unprefixed auth_token in either order', () => {
-      assert.strictEqual(withCookie('__Host-auth_token=mine; auth_token=legacy').authToken, 'Bearer mine');
-      assert.strictEqual(withCookie('auth_token=legacy; __Host-auth_token=mine').authToken, 'Bearer mine');
-    });
-
-    it('should prefer __Host-site_token over an unprefixed site_token in either order', () => {
-      assert.strictEqual(withCookie('__Host-site_token=mine; site_token=legacy').siteToken, 'token mine');
-      assert.strictEqual(withCookie('site_token=legacy; __Host-site_token=mine').siteToken, 'token mine');
-    });
-
-    it('should not read __Host-auth_token as the legacy auth_token', () => {
-      assert.strictEqual(withCookie('__Host-auth_token=mine').authToken, 'Bearer mine');
+    it('should not read a cookie whose name only ends in __Host-auth_token', () => {
       assert.strictEqual(withCookie('x__Host-auth_token=other').authToken, undefined);
+      assert.strictEqual(withCookie('__Host-auth_token=mine; x__Host-auth_token=other').authToken, 'Bearer mine');
+    });
+
+    it('should not read __Host-auth_token from a __Host-site_token value', () => {
+      assert.strictEqual(withCookie('__Host-site_token=__Host-auth_token=x').authToken, undefined);
+    });
+
+    it('should ignore unprefixed auth_token and site_token cookies', () => {
+      const ctx = withCookie('auth_token=old; site_token=old');
+      assert.strictEqual(ctx.authToken, undefined);
+      assert.strictEqual(ctx.siteToken, undefined);
     });
 
     it('should not read a cookie whose name starts with a space other than SP or HTAB', () => {

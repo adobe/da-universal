@@ -80,7 +80,3 @@ export const DEFAULT_UNAUTHORIZED_HTML_MESSAGE = '<html><body><h1>401: Unauthori
 // `__Host-` cookies are bound to the exact host that sets them
 export const AUTH_COOKIE = '__Host-auth_token';
 export const SITE_COOKIE = '__Host-site_token';
-
-// TODO: remove once the unprefixed cookies have expired (auth_token lasts 84600s)
-export const LEGACY_AUTH_COOKIE = 'auth_token';
-export const LEGACY_SITE_COOKIE = 'site_token';

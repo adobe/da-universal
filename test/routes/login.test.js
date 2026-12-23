@@ -504,10 +504,6 @@ describe('login', () => {
         '__Host-auth_token=; Secure; Path=/; HttpOnly; SameSite=None; Partitioned; Max-Age=0',
         '__Host-site_token=; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
         '__Host-site_token=; Secure; Path=/; HttpOnly; SameSite=None; Partitioned; Max-Age=0',
-        'auth_token=; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
-        'auth_token=; Secure; Path=/; HttpOnly; SameSite=None; Partitioned; Max-Age=0',
-        'site_token=; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
-        'site_token=; Secure; Path=/; HttpOnly; SameSite=None; Partitioned; Max-Age=0',
       ]);
     });
 
@@ -521,7 +517,7 @@ describe('login', () => {
         // eslint-disable-next-line no-await-in-loop
         const res = await signOut('/docs/page', site ? { 'Sec-Fetch-Site': site } : {});
         assert.strictEqual(res.status, 302, site);
-        assert.strictEqual(res.headers.getSetCookie().length, 8, site);
+        assert.strictEqual(res.headers.getSetCookie().length, 4, site);
       }
     });
 
@@ -623,7 +619,7 @@ describe('login', () => {
         ['https://api.aem.live/auth/adobe/exchange', () => json({ siteToken: 'st', siteTokenExpiry: Date.now() + 3600_000 })],
       ]);
 
-      const res = await ack({ cookies: 'auth_token=old.auth; site_token=old.site' });
+      const res = await ack({ cookies: '__Host-auth_token=old.auth; __Host-site_token=old.site' });
 
       assert.strictEqual(res.status, 303);
       assert.strictEqual(res.headers.get('Location'), `https://${SITE}/docs/page?x=1`);
@@ -694,7 +690,7 @@ describe('login', () => {
       it(`clears stale site cookies and keeps the new auth cookie when the site ${scenario}`, async () => {
         stubFetch([['https://api.aem.live/', exchange]]);
 
-        const res = await quietly(() => ack({ cookies: 'auth_token=old.auth; site_token=old.site' }));
+        const res = await quietly(() => ack({ cookies: '__Host-auth_token=old.auth; __Host-site_token=old.site' }));
 
         assert.strictEqual(res.status, 303);
         assert.strictEqual(res.headers.get('Location'), `https://${SITE}/docs/page?x=1`);
@@ -702,8 +698,6 @@ describe('login', () => {
           '__Host-auth_token=a.b.c; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=84600',
           '__Host-site_token=; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
           '__Host-site_token=; Secure; Path=/; HttpOnly; SameSite=None; Partitioned; Max-Age=0',
-          'site_token=; Secure; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
-          'site_token=; Secure; Path=/; HttpOnly; SameSite=None; Partitioned; Max-Age=0',
         ]);
       });
     });
